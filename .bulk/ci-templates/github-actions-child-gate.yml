@@ -1,0 +1,40 @@
+name: 子项目跨仓门控（CHANGELOG + 发版校验）
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['v*.*.*']
+
+jobs:
+  bulk-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout child repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout repo_bulk (可选，用于跨仓校验引擎与上游摘要)
+        uses: actions/checkout@v4
+        with:
+          repository: <org>/repo_bulk
+          path: .tmp/repo_bulk
+          token: ${{ secrets.REPO_BULK_READ_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 合入前 CHANGELOG 护栏（PR）
+        if: github.event_name == 'pull_request'
+        run: |
+          node .tmp/repo_bulk/.bulk/scripts/bulk.mjs validate \
+            --check-merge . \
+            --base "origin/${{ github.base_ref }}"
+
+      - name: 发版 SemVer 升位门控（Tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          node .tmp/repo_bulk/.bulk/scripts/bulk.mjs validate --check-release .

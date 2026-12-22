@@ -1,0 +1,24 @@
+# GitLab CI — repo_bulk 定时/触发刷新模板
+stages:
+  - refresh
+
+repo_bulk_refresh:
+  stage: refresh
+  image: node:20-alpine
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "trigger"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  before_script:
+    - apk add --no-cache git openssh-client
+  script:
+    - GIT_TERMINAL_PROMPT=0 node .bulk/scripts/bulk.mjs refresh --source ci
+    - node .bulk/scripts/bulk.mjs validate
+    - |
+      if [ -n "$(git status --porcelain -- .bulk/summary.yaml .bulk/STATUS.md)" ]; then
+        git config user.name "repo-bulk-bot"
+        git config user.email "repo-bulk-bot@example.com"
+        git add .bulk/summary.yaml .bulk/STATUS.md
+        git commit -m "chore(bulk): refresh workspace summary [ci skip]"
+        git push "https://oauth2:${REPO_BULK_PUSH_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" "HEAD:${CI_COMMIT_REF_NAME}"
+      fi

@@ -1,30 +1,14 @@
-# repo_bulk 全局配置（纯配置元数据，YAML 格式）
-version: 1
+# repo_bulk 全局配置（v2 · 纯配置元数据，YAML 格式）
+version: 2
 workspace_name: repo_bulk
+architecture_doc: docs/ARCHITECTURE.md
 
-# 默认同步路径（当某个项目 profile.md 未单独声明 sync_paths 时生效）
-# 各仓库可在自己的 .bulk/repos/<id>/profile.md 里按需覆写
-default_sync_paths:
-  - engineering-context/**
-  - docs/index.md
-  - docs/REQUIREMENTS.md
-  - docs/ARCHITECTURE.md
-  - docs/TODO.md
-  - CHANGELOG.md
-  - README.md
+# 自动级联引入白名单（组织/域名/本地前缀列表；为空时 fail-closed 拒绝自动级联）
+cascade_allowlist: []
+
+# 显式受保护分支清单（全局生效，匹配时 push 自动跳过）
+protected_branches: []
 
 sync:
   concurrency: 6
   timeout_seconds: 30
-  # 超过该天数未核对的关系在 STATUS.md / doctor 中提示陈旧
-  stale_days: 90
-
-hydrate:
-  # 执行 hydrate 时，若本机 .bulk/.local/paths.yaml 已扫描到该仓，是否自动软链到顶层
-  link_existing_local: true
-
-scan:
-  # 默认扫描目录（相对 repo_bulk 根路径；默认扫描同级父目录）
-  default_roots:
-    - ..
-  max_depth: 2

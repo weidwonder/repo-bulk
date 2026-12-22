@@ -1,720 +1,1063 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { matchAnyGlob, normalizePosixPath } from './glob.mjs';
+import readline from 'node:readline';
 import {
+  extractAndUpdateSummary,
+  extractEntityTwoFiles,
+  recomputeSummaryMetrics,
+  renderStatusMarkdown,
+} from './extract.mjs';
+import {
+  checkRemoteBehindAhead,
   classifyGitError,
-  detectHostPlatform,
-  isPartialCloneUnsupported,
+  getLocalRepoInfo,
+  hasActiveWorktrees,
+  hasCredentialsInUrl,
+  inferRepoId,
   lsRemoteHead,
+  normalizeGitUrl,
+  probeDefaultBranch,
   runGit,
+  sanitizeBranchForId,
 } from './git.mjs';
+import { parseAgentsMergeGate, parseDependencyFile } from './parsers.mjs';
 import {
-  formatLocalIso,
-  formatShortTime,
-  hydrateWorkspace,
-  inspectTopLevelEntry,
+  ensureGitExcludeBulk,
+  ensureStubAndBulkLink,
+  entityAbsDir,
+  entityRelDir,
+  filterEntitiesByScope,
+  isEntityMaterialized,
+  isReservedTopName,
   loadConfig,
-  loadMeta,
-  loadPaths,
-  loadProfiles,
-} from './workspace.mjs';
-import {
-  parseMarkdownTables,
-  replaceAutoBlock,
-  stringifyYaml,
-  stripCellDecorators,
-} from './yaml.mjs';
+  loadLocalState,
+  loadRegistry,
+  loadSummary,
+  normalizeGroupPath,
+  profilePath,
+  removeBulkLinkIfPresent,
+  saveLocalState,
+  saveRegistry,
+  saveSummary,
+  updateProfileGroup,
+  validateEntityId,
+  validateGroupPath,
+  writeProfileSkeleton,
+} from './store.mjs';
+import { validateWorkspace } from './validate.mjs';
 
-async function mapWithConcurrency(items, concurrency, worker) {
-  const results = new Array(items.length);
-  let nextIdx = 0;
-  const limit = Math.max(1, Math.min(concurrency || 6, items.length || 1));
+/**
+ * 级联白名单校验（严格 fail-closed：白名单为空直接返回 false）
+ */
+export function matchesCascadeAllowlist(gitUrl, normalizedUrl, allowlist) {
+  if (!Array.isArray(allowlist) || allowlist.length === 0) return false;
+  const normTarget = String(normalizedUrl || '').toLowerCase();
+  const rawTarget = String(gitUrl || '').replace(/\\/g, '/').toLowerCase();
 
-  async function runWorker() {
-    while (true) {
-      const idx = nextIdx++;
-      if (idx >= items.length) break;
-      results[idx] = await worker(items[idx], idx);
-    }
+  for (const rawPat of allowlist) {
+    if (!rawPat || typeof rawPat !== 'string') continue;
+    let pat = rawPat.trim();
+    if (!pat) continue;
+    const isWildcard = pat.endsWith('*');
+    if (isWildcard) pat = pat.slice(0, -1).replace(/\/+$/, '');
+
+    const normPat = normalizeGitUrl(pat).toLowerCase();
+    const cleanPat = pat.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+    if (normTarget === normPat || normTarget.startsWith(`${normPat}/`)) return true;
+    if (normTarget === cleanPat || normTarget.startsWith(`${cleanPat}/`)) return true;
+    if (rawTarget === cleanPat || rawTarget.startsWith(`${cleanPat}/`)) return true;
   }
-
-  await Promise.all(Array.from({ length: limit }, () => runWorker()));
-  return results;
+  return false;
 }
 
-export function classifyEntityType(relPath) {
-  const p = normalizePosixPath(relPath);
-  const lower = p.toLowerCase();
-  if (lower === 'changelog.md') return 'changelog';
-  if (lower === 'readme.md') return 'readme';
-  if (lower === 'engineering-context/capability-registry.md') return 'registry';
-  if (lower === 'engineering-context/glossary.md') return 'glossary';
-  if (lower.startsWith('engineering-context/scenes/')) return 'scene';
-  if (lower.startsWith('engineering-context/dependencies/')) return 'dependency';
-  if (/^engineering-context\/cards\/[^/]+\.md$/i.test(p)) return 'card-map';
-  if (/^engineering-context\/cards\/[^/]+\/.+\.md$/i.test(p)) return 'card-domain';
-  if (lower === 'docs/requirements.md' || lower.startsWith('docs/requirements/')) return 'requirements';
-  if (lower === 'docs/architecture.md') return 'architecture';
-  if (lower === 'docs/todo.md') return 'todo';
-  if (lower === 'docs/index.md') return 'docs-index';
-  if (lower.startsWith('docs/spec/')) return 'spec';
-  if (lower.startsWith('docs/decisions/')) return 'decision';
-  return 'doc';
-}
-
-function sha256(buf) {
-  return crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
-}
-
-function walkFiles(dir, baseDir = dir) {
-  const out = [];
-  if (!fs.existsSync(dir)) return out;
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) {
-      out.push(...walkFiles(full, baseDir));
-    } else if (ent.isFile()) {
-      out.push(normalizePosixPath(path.relative(baseDir, full)));
-    }
+/**
+ * 只读检查 repo_bulk 元仓库自身是否落后远端（绝不修改元仓库工作区或 refs）。
+ */
+export async function checkMetaRepoHeaderNotice(workspaceRoot, opts = {}) {
+  if (!fs.existsSync(path.join(workspaceRoot, '.git'))) {
+    return { behind: false, notice: null };
   }
-  return out;
-}
-
-function removeEmptyDirs(dir, stopDir) {
-  if (!fs.existsSync(dir) || path.resolve(dir) === path.resolve(stopDir)) return;
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) removeEmptyDirs(full, stopDir);
-  }
-  if (fs.readdirSync(dir).length === 0) {
-    fs.rmdirSync(dir);
-  }
-}
-
-async function readGitRefMeta(gitCwd, ref, timeoutMs) {
-  const res = await runGit(['log', '-1', '--format=%H%x1f%cI', ref], {
-    cwd: gitCwd,
-    timeoutMs,
-  });
-  if (!res.ok) return null;
-  const [sha, date] = res.stdout.trim().split('\x1f');
-  return { sha, shortSha: sha?.slice(0, 8) || '', date: date || null };
-}
-
-async function listMatchingTreeFiles(gitCwd, ref, syncPaths, timeoutMs) {
-  const res = await runGit(['-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', ref], {
-    cwd: gitCwd,
-    timeoutMs,
-  });
-  if (!res.ok) return { ok: false, files: [], error: res.stderr.trim() };
-  const all = res.stdout
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const matched = all.filter((f) => matchAnyGlob(f, syncPaths));
-  return { ok: true, files: matched, error: null };
-}
-
-async function extractFileTimestamp(gitCwd, ref, relPath, timeoutMs) {
-  const res = await runGit(
-    ['-c', 'core.quotePath=false', 'log', '-1', '--format=%cI%x1f%H', ref, '--', relPath],
-    { cwd: gitCwd, timeoutMs },
-  );
-  if (!res.ok || !res.stdout.trim()) return { updated_at: null, commit: null };
-  const [updated_at, fullSha] = res.stdout.trim().split('\x1f');
-  return { updated_at: updated_at || null, commit: fullSha ? fullSha.slice(0, 8) : null };
-}
-
-async function readBlobAtRef(gitCwd, ref, relPath, timeoutMs) {
-  const res = await runGit(['-c', 'core.quotePath=false', 'show', `${ref}:${relPath}`], {
-    cwd: gitCwd,
-    timeoutMs,
-  });
-  if (!res.ok) return null;
-  return res.stdout;
-}
-
-async function prepareRemoteBareCache(cacheDir, gitUrl, branch, timeoutMs) {
-  fs.mkdirSync(path.dirname(cacheDir), { recursive: true });
-  const isShallowMarker = path.join(cacheDir, 'shallow');
-
-  if (!fs.existsSync(path.join(cacheDir, 'HEAD'))) {
-    if (fs.existsSync(cacheDir)) fs.rmSync(cacheDir, { recursive: true, force: true });
-    // Tier 1：尝试无 Blob 历史克隆（极快且保留完整 commit 时间图）
-    const blobless = await runGit(
-      ['clone', '--bare', '--filter=blob:none', '--single-branch', '-b', branch, gitUrl, cacheDir],
-      { timeoutMs },
-    );
-    if (blobless.ok) {
-      return { ok: true, transport: 'remote-blobless', isShallow: false };
-    }
-    if (!isPartialCloneUnsupported(blobless.stderr)) {
-      const cls = classifyGitError(blobless.stderr);
-      if (cls === 'no_access' || cls === 'unreachable') {
-        return { ok: false, status: cls, error: blobless.stderr.trim() };
-      }
-    }
-    // Tier 2：降级浅克隆（兼容 Codeup / 旧 GitLab）
-    if (fs.existsSync(cacheDir)) fs.rmSync(cacheDir, { recursive: true, force: true });
-    const shallow = await runGit(
-      ['clone', '--bare', '--depth=1', '--single-branch', '-b', branch, gitUrl, cacheDir],
-      { timeoutMs },
-    );
-    if (!shallow.ok) {
-      return {
-        ok: false,
-        status: classifyGitError(shallow.stderr),
-        error: shallow.stderr.trim(),
-      };
-    }
-    return { ok: true, transport: 'remote-shallow', isShallow: true };
-  }
-
-  // 已有缓存，做增量 fetch
-  const alreadyShallow = fs.existsSync(isShallowMarker);
-  const fetchArgs = alreadyShallow
-    ? ['fetch', '--depth=1', 'origin', `+refs/heads/${branch}:refs/heads/${branch}`]
-    : ['fetch', '--filter=blob:none', 'origin', `+refs/heads/${branch}:refs/heads/${branch}`];
-
-  let fetched = await runGit(fetchArgs, { cwd: cacheDir, timeoutMs });
-  if (!fetched.ok && !alreadyShallow && isPartialCloneUnsupported(fetched.stderr)) {
-    fetched = await runGit(
-      ['fetch', '--depth=1', 'origin', `+refs/heads/${branch}:refs/heads/${branch}`],
-      { cwd: cacheDir, timeoutMs },
-    );
-  }
-  if (!fetched.ok) {
+  const status = await checkRemoteBehindAhead(workspaceRoot, null, { timeoutMs: opts.timeoutMs || 5000 });
+  if (status.ok && status.behind > 0) {
     return {
-      ok: false,
-      status: classifyGitError(fetched.stderr),
-      error: fetched.stderr.trim(),
+      behind: true,
+      branch: status.branch,
+      behindCount: status.behind,
+      notice: `[元仓提醒] repo_bulk 当前分支 ${status.branch} 落后远端（至少 ${status.behind} 个提交），请按需独立执行 git pull 同步元仓库。`,
     };
   }
-  const nowShallow = fs.existsSync(isShallowMarker);
+  return { behind: false, notice: null };
+}
+
+export function createGroup(workspaceRoot, rawGroupPath) {
+  const registry = loadRegistry(workspaceRoot);
+  const v = validateGroupPath(rawGroupPath, workspaceRoot, registry);
+  if (!v.ok) return { ok: false, error: v.error };
+  if (!v.group) return { ok: false, error: '请指定非空的逻辑仓库组路径（如 skills/common）' };
+
+  const absDir = path.join(workspaceRoot, ...v.group.split('/'));
+  fs.mkdirSync(absDir, { recursive: true });
+  return { ok: true, group: v.group, absDir };
+}
+
+export function listGroups(workspaceRoot) {
+  const registry = loadRegistry(workspaceRoot);
+  const groupMap = new Map();
+  groupMap.set('', []);
+
+  // 收集登记表中的全部组及其祖先组
+  for (const r of registry.repos) {
+    const g = r.group || '';
+    if (g) {
+      const segs = g.split('/');
+      for (let i = 1; i <= segs.length; i++) {
+        const prefix = segs.slice(0, i).join('/');
+        if (!groupMap.has(prefix)) groupMap.set(prefix, []);
+      }
+    }
+    groupMap.get(g).push(r);
+  }
+
+  // 扫描物理空组目录（跳过保留名与已登记实体目录）
+  const entityDirs = new Set(registry.repos.map((r) => entityRelDir(r)));
+  const walk = (absDir, relPrefix) => {
+    if (!fs.existsSync(absDir)) return;
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      if (!relPrefix && isReservedTopName(entry.name)) continue;
+      if (entry.name.startsWith('.')) continue;
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (entityDirs.has(rel)) continue;
+      const childAbs = path.join(absDir, entry.name);
+      if (fs.existsSync(path.join(childAbs, '.git'))) continue;
+      if (!groupMap.has(rel)) groupMap.set(rel, []);
+      walk(childAbs, rel);
+    }
+  };
+  walk(workspaceRoot, '');
+
+  const sortedGroups = [...groupMap.keys()].sort((a, b) => a.localeCompare(b));
+  const lines = [];
+  for (const g of sortedGroups) {
+    const label = g ? `${g}/` : '/ (根层)';
+    lines.push(label);
+    const items = (groupMap.get(g) || []).sort((a, b) => a.id.localeCompare(b.id));
+    for (const item of items) {
+      const tags = [];
+      if (item.light) tags.push('light');
+      if (item.archived) tags.push('archived');
+      if (!item.is_default_branch) tags.push(`branch:${item.branch}`);
+      const suffix = tags.length > 0 ? ` [${tags.join(', ')}]` : '';
+      lines.push(`  - ${item.id}${suffix}`);
+    }
+  }
+  return { ok: true, groups: sortedGroups, output: lines.join('\n') };
+}
+
+export async function moveEntityToGroup(workspaceRoot, entityId, rawTargetGroup) {
+  const registry = loadRegistry(workspaceRoot);
+  const entity = registry.repos.find((r) => r.id === entityId);
+  if (!entity) {
+    return { ok: false, error: `未找到实体：${entityId}` };
+  }
+
+  const gv = validateGroupPath(rawTargetGroup, workspaceRoot, {
+    repos: registry.repos.filter((r) => r.id !== entityId),
+  });
+  if (!gv.ok) return { ok: false, error: gv.error };
+  const destGroup = gv.group;
+
+  const idCheck = validateEntityId(entity.id, destGroup);
+  if (!idCheck.ok) return { ok: false, error: idCheck.error };
+
+  if ((entity.group || '') === destGroup) {
+    return { ok: true, moved: false, message: `实体 ${entity.id} 已位于 ${destGroup || '/'}，无需移动` };
+  }
+
+  // 检查目标位置是否与已有实体或组重名
+  const destRel = destGroup ? `${destGroup}/${entity.id}` : entity.id;
+  for (const other of registry.repos) {
+    if (other.id === entity.id) continue;
+    const otherRel = entityRelDir(other);
+    if (otherRel === destRel || otherRel.startsWith(`${destRel}/`) || destRel.startsWith(`${otherRel}/`)) {
+      return { ok: false, error: `目标路径 ${destRel} 与已有实体 ${other.id} 冲突` };
+    }
+  }
+
+  const srcDir = entityAbsDir(workspaceRoot, entity);
+  const destDir = path.join(workspaceRoot, ...destRel.split('/'));
+
+  // 移动保护：存在未提交改动或活跃 worktree 时阻止移动
+  if (isEntityMaterialized(workspaceRoot, entity)) {
+    const info = await getLocalRepoInfo(srcDir);
+    if (info.dirty) {
+      return {
+        ok: false,
+        error: `阻止移动 ${entity.id}：存在未提交改动，请先提交或清理工作区后再移动。`,
+      };
+    }
+    const wt = await hasActiveWorktrees(srcDir);
+    if (wt.hasWorktrees) {
+      return {
+        ok: false,
+        error: `阻止移动 ${entity.id}：检测到活跃开发 worktree（${wt.paths.length - 1} 个），移动会破坏 worktree 路径引用，请先清理 worktree 后再移动。`,
+      };
+    }
+  }
+
+  if (fs.existsSync(destDir)) {
+    const entries = fs.readdirSync(destDir).filter((n) => n !== '.bulk');
+    if (entries.length > 0) {
+      return { ok: false, error: `目标目录已存在且非空：${destRel}` };
+    }
+    fs.rmSync(destDir, { recursive: true, force: true });
+  }
+
+  // 执行物理移动并更新软链深度、registry、profile 与 summary
+  if (fs.existsSync(srcDir)) {
+    removeBulkLinkIfPresent(srcDir);
+    fs.mkdirSync(path.dirname(destDir), { recursive: true });
+    fs.renameSync(srcDir, destDir);
+  }
+
+  const oldGroup = entity.group || '';
+  entity.group = destGroup;
+  saveRegistry(workspaceRoot, registry);
+  ensureStubAndBulkLink(workspaceRoot, entity);
+  updateProfileGroup(workspaceRoot, entity.id, destGroup);
+
+  const summary = loadSummary(workspaceRoot);
+  if (summary.entities[entity.id]) {
+    summary.entities[entity.id].group = destGroup;
+    recomputeSummaryMetrics(workspaceRoot, registry, summary);
+    saveSummary(workspaceRoot, summary);
+    renderStatusMarkdown(workspaceRoot, registry, summary);
+  }
+
   return {
     ok: true,
-    transport: nowShallow ? 'remote-shallow' : 'remote-blobless',
-    isShallow: nowShallow,
+    moved: true,
+    id: entity.id,
+    from: oldGroup || '/',
+    to: destGroup || '/',
+    relDir: destRel,
   };
 }
 
-function updateProfileSyncedLinks(profile, meta) {
-  const raw = fs.readFileSync(profile.profilePath, 'utf8');
-  const lines = [];
-  if (meta.status === 'ok' || meta.status === 'unchanged') {
-    lines.push(
-      `- 最新提交：\`${meta.head_commit_short || '—'}\`（${formatShortTime(meta.repo_updated_at)}）｜同步于 ${formatShortTime(meta.synced_at)}｜方式：\`${meta.transport}\``,
-    );
-    const entities = Array.isArray(meta.entities) ? meta.entities : [];
-    if (entities.length === 0) {
-      lines.push('- 当前 `sync_paths` 未命中任何文件');
-    } else {
-      for (const ent of entities.slice(0, 15)) {
-        const enc = ent.path.split('/').map(encodeURIComponent).join('/');
-        lines.push(
-          `- [${ent.path}](./synced/${enc})（${ent.type}，更新于 ${formatShortTime(ent.updated_at)}）`,
-        );
-      }
-      if (entities.length > 15) {
-        lines.push(`- ……其余 ${entities.length - 15} 个实体见 [\`meta.yaml\`](./meta.yaml)`);
-      }
+function checkDirCollisionWithGroups(registry, newEntity) {
+  const newRel = entityRelDir(newEntity);
+  for (const r of registry.repos) {
+    const existingRel = entityRelDir(r);
+    if (existingRel === newRel) {
+      return `路径 ${newRel} 与已有实体 ${r.id} 冲突`;
     }
-  } else {
-    lines.push(
-      `- 同步状态：\`${meta.status}\`（${formatShortTime(meta.synced_at)}）${meta.error ? ` — ${meta.error.split('\n')[0]}` : ''}`,
-    );
+    if (existingRel.startsWith(`${newRel}/`)) {
+      return `实体名 ${newEntity.id} 与同级逻辑组 ${newRel}/ 重名`;
+    }
+    if (newRel.startsWith(`${existingRel}/`)) {
+      return `禁止在已有实体 ${r.id} 目录内嵌套添加实体`;
+    }
   }
-  const updated = replaceAutoBlock(raw, 'SYNCED-LINKS', lines.join('\n'));
-  fs.writeFileSync(profile.profilePath, updated, 'utf8');
+  return null;
 }
 
-export async function syncSingleRepo(root, profile, config, pathsData, opts = {}) {
-  const { id } = profile;
-  const gitUrl = profile.data.git_url;
-  const branch = profile.data.default_branch || 'main';
-  const syncPaths = profile.data.sync_paths || config.default_sync_paths;
-  const timeoutMs = (config.sync?.timeout_seconds || 30) * 1000;
-  const prevMeta = loadMeta(root, id);
-  const nowIso = formatLocalIso();
+/**
+ * 精准登记子项目（支持嵌套组、分身、轻量模式、本地接管与白名单保护自动级联引入）。
+ */
+export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
+  const warnings = [];
+  const added = [];
+  const config = loadConfig(workspaceRoot);
+  const timeoutMs = (opts.timeout || config.sync.timeout_seconds || 30) * 1000;
 
-  // 判断是否存在本地仓库（Tier 0）
-  let localRepoDir = null;
-  if (!opts.remoteOnly) {
-    const topInfo = inspectTopLevelEntry(root, id);
-    if (topInfo.state === 'hydrated' || topInfo.state === 'linked') {
-      localRepoDir = topInfo.target;
-    } else if (pathsData.repos?.[id]?.local_path && fs.existsSync(pathsData.repos[id].local_path)) {
-      localRepoDir = pathsData.repos[id].local_path;
-    }
+  if (!rawUrl || !String(rawUrl).trim()) {
+    return { ok: false, error: '请提供远端仓库地址', warnings, added };
   }
-
-  let gitCwd = null;
-  let targetRef = null;
-  let transport = null;
-  let isShallow = false;
-
-  if (localRepoDir) {
-    // Tier 0：本地仓快速路径（绝不改动工作区，只读取 ref）
-    if (!opts.localOnly) {
-      await runGit(['fetch', 'origin', branch], { cwd: localRepoDir, timeoutMs });
-    }
-    const candidates = opts.localOnly
-      ? [`refs/heads/${branch}`, 'HEAD']
-      : [`refs/remotes/origin/${branch}`, `refs/heads/${branch}`, 'HEAD'];
-
-    for (const cand of candidates) {
-      const check = await runGit(['rev-parse', '--verify', cand], { cwd: localRepoDir, timeoutMs });
-      if (check.ok) {
-        targetRef = cand;
-        break;
-      }
-    }
-    if (targetRef) {
-      gitCwd = localRepoDir;
-      transport = opts.localOnly ? 'local-only' : 'local-git';
-      const shRes = await runGit(['rev-parse', '--is-shallow-repository'], {
-        cwd: localRepoDir,
-        timeoutMs,
-      });
-      isShallow = shRes.ok && shRes.stdout.trim() === 'true';
-    }
-  }
-
-  if (!gitCwd) {
-    // Tier 1 / Tier 2：远端先 ls-remote 检查 SHA，未变则 0ms 跳过
-    const headCheck = await lsRemoteHead(gitUrl, branch, { timeoutMs });
-    if (!headCheck.ok) {
-      const nextMeta = {
-        ...(prevMeta || {}),
-        repo: id,
-        git_url: gitUrl,
-        platform: detectHostPlatform(gitUrl),
-        branch,
-        status: headCheck.status,
-        error: headCheck.error,
-        synced_at: nowIso,
-      };
-      fs.writeFileSync(profile.metaPath, stringifyYaml(nextMeta) + '\n', 'utf8');
-      updateProfileSyncedLinks(profile, nextMeta);
-      return { id, status: headCheck.status, error: headCheck.error, changed: false };
-    }
-
-    if (
-      !opts.force &&
-      prevMeta &&
-      prevMeta.head_commit === headCheck.sha &&
-      prevMeta.status === 'ok'
-    ) {
-      return {
-        id,
-        status: 'unchanged',
-        head_commit: headCheck.sha.slice(0, 8),
-        changed: false,
-      };
-    }
-
-    const cacheDir = path.join(root, '.bulk', '.local', 'git-cache', `${id}.git`);
-    const prep = await prepareRemoteBareCache(cacheDir, gitUrl, branch, timeoutMs);
-    if (!prep.ok) {
-      const nextMeta = {
-        ...(prevMeta || {}),
-        repo: id,
-        git_url: gitUrl,
-        platform: detectHostPlatform(gitUrl),
-        branch,
-        status: prep.status,
-        error: prep.error,
-        synced_at: nowIso,
-      };
-      fs.writeFileSync(profile.metaPath, stringifyYaml(nextMeta) + '\n', 'utf8');
-      updateProfileSyncedLinks(profile, nextMeta);
-      return { id, status: prep.status, error: prep.error, changed: false };
-    }
-
-    gitCwd = cacheDir;
-    targetRef = `refs/heads/${branch}`;
-    transport = prep.transport;
-    isShallow = prep.isShallow;
-  }
-
-  const headInfo = await readGitRefMeta(gitCwd, targetRef, timeoutMs);
-  if (!headInfo) {
-    return { id, status: 'error', error: `无法读取 ${targetRef}`, changed: false };
-  }
-
-  if (
-    !opts.force &&
-    prevMeta &&
-    prevMeta.head_commit === headInfo.sha &&
-    prevMeta.status === 'ok'
-  ) {
+  const gitUrl = String(rawUrl).trim();
+  if (hasCredentialsInUrl(gitUrl)) {
     return {
-      id,
-      status: 'unchanged',
-      head_commit: headInfo.shortSha,
-      changed: false,
+      ok: false,
+      error: `拒绝登记含明文账号/密码/Token 凭据的仓库地址：${gitUrl}`,
+      warnings,
+      added,
     };
   }
 
-  const treeRes = await listMatchingTreeFiles(gitCwd, targetRef, syncPaths, timeoutMs);
-  if (!treeRes.ok) {
-    return { id, status: 'error', error: treeRes.error, changed: false };
+  const registry = loadRegistry(workspaceRoot);
+  const gv = validateGroupPath(opts.group || '', workspaceRoot, registry);
+  if (!gv.ok) {
+    return { ok: false, error: gv.error, warnings, added };
   }
 
-  const prevEntitiesMap = new Map();
-  if (Array.isArray(prevMeta?.entities)) {
-    for (const e of prevMeta.entities) {
-      if (e?.path) prevEntitiesMap.set(e.path, e);
+  const visitedKeys = new Set();
+
+  async function registerOne(url, {
+    group = '',
+    explicitBranch = null,
+    explicitId = null,
+    light = false,
+    transitional = false,
+    isCascade = false,
+    ancestors = new Set(),
+  }) {
+    if (hasCredentialsInUrl(url)) {
+      const msg = `拒绝含明文凭据的仓库地址：${url}`;
+      if (isCascade) {
+        warnings.push(`[级联拒绝] ${msg}`);
+        return { ok: false, cascaded: false };
+      }
+      return { ok: false, error: msg };
     }
-  }
 
-  fs.mkdirSync(profile.syncedDir, { recursive: true });
-  const newEntities = [];
-  const writtenSet = new Set();
+    const normUrl = normalizeGitUrl(url);
+    const probe = await probeDefaultBranch(url, { timeoutMs });
+    let remoteAccessStatus = probe.ok ? 'ok' : probe.status;
+    const defaultBranch = probe.ok && probe.branch ? probe.branch : 'main';
+    const branch = explicitBranch || defaultBranch;
+    const isDefaultBranch = probe.ok ? branch === defaultBranch : !explicitBranch || branch === 'main';
 
-  for (const relPath of treeRes.files) {
-    const content = await readBlobAtRef(gitCwd, targetRef, relPath, timeoutMs);
-    if (content === null) continue;
-    const dstPath = path.join(profile.syncedDir, ...relPath.split('/'));
-    fs.mkdirSync(path.dirname(dstPath), { recursive: true });
-    fs.writeFileSync(dstPath, content, 'utf8');
-    writtenSet.add(relPath);
-
-    const digest = sha256(Buffer.from(content, 'utf8'));
-    let updated_at = headInfo.date;
-    let commit = headInfo.shortSha;
-
-    if (!isShallow) {
-      const ts = await extractFileTimestamp(gitCwd, targetRef, relPath, timeoutMs);
-      if (ts.updated_at) updated_at = ts.updated_at;
-      if (ts.commit) commit = ts.commit;
-    } else {
-      // 浅克隆时间戳防失真：内容哈希未变则沿用上次精确记录的时间与 commit
-      const prev = prevEntitiesMap.get(relPath);
-      if (prev && prev.sha256 === digest && prev.updated_at) {
-        updated_at = prev.updated_at;
-        commit = prev.commit || commit;
+    // 若指定了非默认分支且远端可达，验证分支存在
+    if (probe.ok && explicitBranch) {
+      const headProbe = await lsRemoteHead(url, branch, { timeoutMs });
+      if (!headProbe.ok) {
+        if (headProbe.status === 'branch_not_found') {
+          const msg = `远端仓库 ${url} 不存在目标分支 ${branch}`;
+          if (isCascade) {
+            warnings.push(`[级联中止] ${msg}`);
+            return { ok: false, branchNotFound: true };
+          }
+          return { ok: false, error: msg };
+        }
+        remoteAccessStatus = headProbe.status;
       }
     }
 
-    newEntities.push({
-      path: relPath,
-      type: classifyEntityType(relPath),
-      updated_at,
-      commit,
-      sha256: digest,
+    const key = `${normUrl}#${branch}`;
+    if (ancestors.has(key)) {
+      warnings.push(`[循环依赖] 检测到循环依赖，已终止递归：${key}`);
+      return { ok: true, cycle: true };
+    }
+
+    // 幂等去重：同一 (normalized_url, branch)
+    const existing = registry.repos.find((r) => r.normalized_url === normUrl && r.branch === branch);
+    if (existing) {
+      if (existing.archived) {
+        warnings.push(`[已归档] 实体 ${existing.id}（${normUrl} @ ${branch}）处于归档状态，保持归档；如需恢复请执行 unarchive ${existing.id}`);
+        return { ok: true, entity: existing, alreadyExists: true };
+      }
+      if (!isCascade) {
+        warnings.push(`[幂等跳过] 实体已存在：${existing.id}（${normUrl} @ ${branch}）`);
+      }
+      return { ok: true, entity: existing, alreadyExists: true };
+    }
+
+    // 实体 ID 生成与全局唯一校验
+    const baseName = inferRepoId(url);
+    const candidateId = explicitId
+      ? String(explicitId).trim()
+      : isDefaultBranch
+        ? baseName
+        : `${baseName}-${sanitizeBranchForId(branch)}`;
+
+    const idCheck = validateEntityId(candidateId, group);
+    if (!idCheck.ok) {
+      if (isCascade) {
+        warnings.push(`[级联中止] ${idCheck.error}`);
+        return { ok: false };
+      }
+      return { ok: false, error: idCheck.error };
+    }
+
+    if (registry.repos.some((r) => r.id === candidateId)) {
+      const msg = `实体 ID "${candidateId}" 在工作区中已存在（全局唯一冲突），请使用 --id 指定唯一名称`;
+      if (isCascade) {
+        warnings.push(`[级联冲突] ${msg}`);
+        return { ok: false };
+      }
+      return { ok: false, error: msg };
+    }
+
+    const newEntity = {
+      id: candidateId,
+      group,
+      git_url: url,
+      normalized_url: normUrl,
+      branch,
+      is_default_branch: isDefaultBranch,
+      light: Boolean(light),
+      archived: false,
+      transitional: Boolean(transitional),
+      protected_branches: [],
+      added_at: new Date().toISOString(),
+    };
+
+    const dirErr = checkDirCollisionWithGroups(registry, newEntity);
+    if (dirErr) {
+      if (isCascade) {
+        warnings.push(`[级联冲突] ${dirErr}`);
+        return { ok: false };
+      }
+      return { ok: false, error: dirErr };
+    }
+
+    // 检查本地是否已存在目录（如 remove 后重新 add 接管）
+    const targetDir = entityAbsDir(workspaceRoot, newEntity);
+    let tookOver = false;
+    if (fs.existsSync(targetDir)) {
+      if (fs.existsSync(path.join(targetDir, '.git'))) {
+        const localInfo = await getLocalRepoInfo(targetDir, { timeoutMs });
+        const localNorm = normalizeGitUrl(localInfo.remote_url || '');
+        if (localNorm && localNorm === normUrl) {
+          tookOver = true;
+          warnings.push(`[接管本地目录] ${entityRelDir(newEntity)} 远端地址一致，已直接接管。`);
+        } else {
+          const msg = `目录 ${entityRelDir(newEntity)} 已存在其他 Git 仓库（origin=${localInfo.remote_url || '无'}，期望=${url}），拒绝覆盖`;
+          if (isCascade) {
+            warnings.push(`[级联拒绝] ${msg}`);
+            return { ok: false };
+          }
+          return { ok: false, error: msg };
+        }
+      } else {
+        const nonBulk = fs.readdirSync(targetDir).filter((n) => n !== '.bulk');
+        if (nonBulk.length > 0) {
+          const msg = `目录 ${entityRelDir(newEntity)} 已存在非空非 Git 文件（可能与现有仓库组重名），拒绝登记`;
+          if (isCascade) {
+            warnings.push(`[级联拒绝] ${msg}`);
+            return { ok: false };
+          }
+          return { ok: false, error: msg };
+        }
+      }
+    }
+
+    // 写入登记表、空壳/软链与集中定位卡骨架
+    registry.repos.push(newEntity);
+    saveRegistry(workspaceRoot, registry);
+    ensureStubAndBulkLink(workspaceRoot, newEntity);
+    writeProfileSkeleton(workspaceRoot, newEntity);
+    added.push({ ...newEntity, tookOver, isCascade });
+
+    // 若本地未物化且远端无权限，建无权限空壳并停止该支递归
+    if (!tookOver && remoteAccessStatus === 'no_access') {
+      const localState = loadLocalState(workspaceRoot);
+      localState.entities[newEntity.id] = {
+        access: 'no_access',
+        checked_at: new Date().toISOString(),
+        error: probe.error || '无权限访问远端仓库',
+      };
+      saveLocalState(workspaceRoot, localState);
+      warnings.push(`[无权限空壳] ${newEntity.id} 无远端访问权限，已保留空壳并停止该支递归。`);
+      return { ok: true, entity: newEntity, noAccess: true };
+    }
+
+    // 定向提取 2 类文件
+    const extracted = await extractEntityTwoFiles(workspaceRoot, newEntity, { timeoutMs });
+    if (!extracted.ok) {
+      const localState = loadLocalState(workspaceRoot);
+      localState.entities[newEntity.id] = {
+        access: extracted.status,
+        checked_at: new Date().toISOString(),
+        error: extracted.error || extracted.status,
+      };
+      saveLocalState(workspaceRoot, localState);
+      warnings.push(`[提取跳过] ${newEntity.id}（${extracted.status}）：${extracted.error || ''}`);
+      return { ok: true, entity: newEntity, extractFailed: true };
+    }
+
+    // 级联引入作用域内依赖
+    if (!opts.noCascade) {
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(key);
+      visitedKeys.add(key);
+
+      for (const depFile of extracted.dependencies || []) {
+        const parsed = parseDependencyFile(depFile.content, depFile.fileName);
+        if (parsed.scope !== '作用域内') continue;
+        if (parsed.has_credentials || !parsed.git_url) {
+          warnings.push(`[级联跳过] ${newEntity.id}/${depFile.fileName} 仓库地址缺失或含凭据，已跳过级联。`);
+          continue;
+        }
+        const depNorm = parsed.normalized_url;
+        const depBranchProbe = parsed.branch ? null : await probeDefaultBranch(parsed.git_url, { timeoutMs });
+        const depBranch = parsed.branch || (depBranchProbe?.ok && depBranchProbe.branch ? depBranchProbe.branch : 'main');
+        const depKey = `${depNorm}#${depBranch}`;
+
+        if (nextAncestors.has(depKey)) {
+          warnings.push(`[循环依赖] ${newEntity.id} -> ${parsed.upstream_name}（${depKey}）形成循环依赖，已终止递归。`);
+          continue;
+        }
+
+        const alreadyReg = registry.repos.find((r) => r.normalized_url === depNorm && r.branch === depBranch);
+        if (alreadyReg) {
+          if (alreadyReg.archived) {
+            warnings.push(`[已归档上游] ${newEntity.id} 依赖已归档实体 ${alreadyReg.id}，保持归档状态。`);
+          }
+          continue;
+        }
+
+        // 白名单 fail-closed 校验
+        if (!matchesCascadeAllowlist(parsed.git_url, depNorm, config.cascade_allowlist)) {
+          warnings.push(
+            `[白名单拦截] 发现未登记作用域内依赖 ${parsed.upstream_name}（${parsed.git_url}），因 cascade_allowlist 为空或未匹配，已 fail-closed 拒绝自动级联；请配置 .bulk/config.yaml 白名单或手动执行 add。`,
+          );
+          continue;
+        }
+
+        // 自动级联引入的新实体默认落于工作区根目录（group: ''）
+        await registerOne(parsed.git_url, {
+          group: '',
+          explicitBranch: parsed.branch || null,
+          explicitId: null,
+          light: false,
+          transitional: false,
+          isCascade: true,
+          ancestors: nextAncestors,
+        });
+      }
+    }
+
+    return { ok: true, entity: newEntity };
+  }
+
+  const primary = await registerOne(gitUrl, {
+    group: gv.group,
+    explicitBranch: opts.branch || null,
+    explicitId: opts.id || null,
+    light: Boolean(opts.light),
+    transitional: Boolean(opts.transitional),
+    isCascade: false,
+    ancestors: new Set(),
+  });
+
+  if (!primary.ok) {
+    return { ok: false, error: primary.error, warnings, added };
+  }
+
+  // 刷新摘要与 STATUS.md
+  await extractAndUpdateSummary(workspaceRoot, added.length > 0 ? added : [primary.entity], {
+    source: opts.source || 'local',
+    timeoutMs,
+  });
+
+  return {
+    ok: true,
+    entity: primary.entity,
+    alreadyExists: Boolean(primary.alreadyExists),
+    added,
+    warnings,
+  };
+}
+
+export function removeEntity(workspaceRoot, entityId) {
+  const registry = loadRegistry(workspaceRoot);
+  const idx = registry.repos.findIndex((r) => r.id === entityId);
+  if (idx === -1) {
+    return { ok: false, error: `未找到实体：${entityId}` };
+  }
+  const entity = registry.repos[idx];
+  const warnings = [];
+
+  // 检查是否仍被活跃实体依赖
+  const summary = loadSummary(workspaceRoot);
+  const activeDependents = [];
+  for (const r of registry.repos) {
+    if (r.id === entityId || r.archived) continue;
+    const entry = summary.entities[r.id];
+    if (!entry || !Array.isArray(entry.deps)) continue;
+    if (entry.deps.some((d) => d.scope === '作用域内' && d.target_id === entityId)) {
+      activeDependents.push(r.id);
+    }
+  }
+  if (activeDependents.length > 0) {
+    warnings.push(`[依赖告警] 实体 ${entityId} 仍被活跃实体依赖：${activeDependents.join(', ')}`);
+  }
+
+  // 1) 从 registry 移除
+  registry.repos.splice(idx, 1);
+  saveRegistry(workspaceRoot, registry);
+
+  // 2) 删除集中定位卡目录 .bulk/repos/<id>/
+  const repoMetaDir = path.dirname(profilePath(workspaceRoot, entityId));
+  fs.rmSync(repoMetaDir, { recursive: true, force: true });
+
+  // 3) 移除本地目录中的 .bulk 软链，但保留本地源码目录
+  const dir = entityAbsDir(workspaceRoot, entity);
+  if (fs.existsSync(dir)) {
+    removeBulkLinkIfPresent(dir);
+  }
+
+  // 4) 更新 summary 与本机 state
+  delete summary.entities[entityId];
+  recomputeSummaryMetrics(workspaceRoot, registry, summary);
+  saveSummary(workspaceRoot, summary);
+  renderStatusMarkdown(workspaceRoot, registry, summary);
+
+  const localState = loadLocalState(workspaceRoot);
+  delete localState.entities[entityId];
+  saveLocalState(workspaceRoot, localState);
+
+  return {
+    ok: true,
+    id: entityId,
+    preservedDir: fs.existsSync(dir) ? entityRelDir(entity) : null,
+    activeDependents,
+    warnings,
+  };
+}
+
+export function setEntityArchived(workspaceRoot, entityId, archived) {
+  const registry = loadRegistry(workspaceRoot);
+  const entity = registry.repos.find((r) => r.id === entityId);
+  if (!entity) {
+    return { ok: false, error: `未找到实体：${entityId}` };
+  }
+  entity.archived = Boolean(archived);
+  saveRegistry(workspaceRoot, registry);
+
+  const summary = loadSummary(workspaceRoot);
+  if (summary.entities[entityId]) {
+    summary.entities[entityId].archived = Boolean(archived);
+  }
+  recomputeSummaryMetrics(workspaceRoot, registry, summary);
+  saveSummary(workspaceRoot, summary);
+  renderStatusMarkdown(workspaceRoot, registry, summary);
+
+  return { ok: true, id: entityId, archived: entity.archived };
+}
+
+export async function refreshWorkspace(workspaceRoot, opts = {}) {
+  const config = loadConfig(workspaceRoot);
+  const timeoutMs = (opts.timeout || config.sync.timeout_seconds || 30) * 1000;
+  const registry = loadRegistry(workspaceRoot);
+  const targets = filterEntitiesByScope(registry.repos, { group: opts.group, entityId: opts.entityId });
+
+  const metaNotice = await checkMetaRepoHeaderNotice(workspaceRoot, { timeoutMs: Math.min(timeoutMs, 5000) });
+
+  for (const entity of targets) {
+    if (entity.archived) continue;
+    ensureStubAndBulkLink(workspaceRoot, entity);
+    writeProfileSkeleton(workspaceRoot, entity);
+  }
+
+  const { summary, results } = await extractAndUpdateSummary(workspaceRoot, targets, {
+    source: opts.source || 'local',
+    timeoutMs,
+  });
+
+  return {
+    ok: true,
+    metaNotice: metaNotice.notice,
+    refreshed_at: summary.refreshed_at,
+    refresh_source: summary.refresh_source,
+    results,
+  };
+}
+
+export async function pullWorkspace(workspaceRoot, opts = {}) {
+  const config = loadConfig(workspaceRoot);
+  const timeoutMs = (opts.timeout || config.sync.timeout_seconds || 30) * 1000;
+  const registry = loadRegistry(workspaceRoot);
+  const targets = filterEntitiesByScope(registry.repos, { group: opts.group, entityId: opts.entityId });
+  const localState = loadLocalState(workspaceRoot);
+
+  const metaNotice = await checkMetaRepoHeaderNotice(workspaceRoot, { timeoutMs: Math.min(timeoutMs, 5000) });
+
+  const report = [];
+  const toRefresh = [];
+  let registryDirty = false;
+
+  for (const entity of targets) {
+    if (entity.archived) {
+      report.push({ id: entity.id, group: entity.group || '/', action: 'skipped_archived', reason: '已归档' });
+      continue;
+    }
+
+    // 轻量元信息模式：未传 --materialize 时仅刷元信息不拉源码
+    if (entity.light && !opts.materialize) {
+      ensureStubAndBulkLink(workspaceRoot, entity);
+      toRefresh.push(entity);
+      report.push({ id: entity.id, group: entity.group || '/', action: 'light_refreshed', reason: '轻量模式（仅刷元信息）' });
+      continue;
+    }
+
+    const dir = entityAbsDir(workspaceRoot, entity);
+    if (!isEntityMaterialized(workspaceRoot, entity)) {
+      // 未物化：先探测权限与分支
+      const probe = await lsRemoteHead(entity.git_url, entity.branch, { timeoutMs });
+      if (!probe.ok) {
+        ensureStubAndBulkLink(workspaceRoot, entity);
+        localState.entities[entity.id] = {
+          access: probe.status,
+          checked_at: new Date().toISOString(),
+          error: probe.error,
+        };
+        const action =
+          probe.status === 'no_access'
+            ? 'skipped_no_access'
+            : probe.status === 'timeout'
+              ? 'skipped_timeout'
+              : 'skipped_error';
+        report.push({
+          id: entity.id,
+          group: entity.group || '/',
+          action,
+          reason: probe.status === 'no_access' ? '无权限（保留空壳与已有摘要）' : probe.error || probe.status,
+        });
+        continue;
+      }
+
+      // 若是空壳目录（仅含 .bulk 软链），先移除以便 git clone 落盘
+      if (fs.existsSync(dir)) {
+        removeBulkLinkIfPresent(dir);
+        const rest = fs.readdirSync(dir);
+        if (rest.length === 0) {
+          fs.rmdirSync(dir);
+        } else {
+          report.push({
+            id: entity.id,
+            group: entity.group || '/',
+            action: 'skipped_error',
+            reason: `目录 ${entityRelDir(entity)} 非空且非 Git 仓库，已跳过保护现场`,
+          });
+          continue;
+        }
+      }
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+
+      const cloneRes = await runGit(['clone', '--branch', entity.branch, entity.git_url, dir], { timeoutMs });
+      if (!cloneRes.ok) {
+        const st = classifyGitError(cloneRes.stderr, cloneRes.killed);
+        ensureStubAndBulkLink(workspaceRoot, entity);
+        localState.entities[entity.id] = {
+          access: st,
+          checked_at: new Date().toISOString(),
+          error: cloneRes.stderr.trim(),
+        };
+        const action =
+          st === 'no_access'
+            ? 'skipped_no_access'
+            : st === 'timeout'
+              ? 'skipped_timeout'
+              : 'skipped_error';
+        report.push({ id: entity.id, group: entity.group || '/', action, reason: cloneRes.stderr.trim() || st });
+        continue;
+      }
+
+      ensureStubAndBulkLink(workspaceRoot, entity);
+      ensureGitExcludeBulk(dir);
+      if (entity.light && opts.materialize) {
+        entity.light = false;
+        registryDirty = true;
+      }
+      toRefresh.push(entity);
+      report.push({ id: entity.id, group: entity.group || '/', action: 'cloned', reason: `已克隆 ${entity.branch}` });
+      continue;
+    }
+
+    // 已物化实体：检查脏工作区与非目标分支
+    const info = await getLocalRepoInfo(dir, { timeoutMs });
+    if (info.dirty) {
+      report.push({ id: entity.id, group: entity.group || '/', action: 'skipped_dirty', reason: '存在未提交改动' });
+      continue;
+    }
+    if (info.branch !== entity.branch) {
+      report.push({
+        id: entity.id,
+        group: entity.group || '/',
+        action: 'skipped_wrong_branch',
+        reason: `当前签出分支 ${info.branch} ≠ 目标分支 ${entity.branch}`,
+      });
+      continue;
+    }
+
+    const fetchRes = await runGit(['fetch', 'origin', entity.branch], { cwd: dir, timeoutMs });
+    if (!fetchRes.ok) {
+      const st = classifyGitError(fetchRes.stderr, fetchRes.killed);
+      if (st === 'no_access') {
+        localState.entities[entity.id] = {
+          access: 'no_access',
+          checked_at: new Date().toISOString(),
+          error: fetchRes.stderr.trim(),
+        };
+      }
+      const action =
+        st === 'no_access'
+          ? 'skipped_no_access'
+          : st === 'timeout'
+            ? 'skipped_timeout'
+            : 'skipped_error';
+      report.push({ id: entity.id, group: entity.group || '/', action, reason: fetchRes.stderr.trim() || st });
+      continue;
+    }
+
+    const lr = await runGit(['rev-list', '--left-right', '--count', 'HEAD...FETCH_HEAD'], { cwd: dir, timeoutMs });
+    let ahead = 0;
+    let behind = 0;
+    if (lr.ok) {
+      const parts = lr.stdout.trim().split(/\s+/);
+      ahead = Number(parts[0]) || 0;
+      behind = Number(parts[1]) || 0;
+    }
+
+    if (behind === 0) {
+      ensureStubAndBulkLink(workspaceRoot, entity);
+      toRefresh.push(entity);
+      report.push({ id: entity.id, group: entity.group || '/', action: 'up_to_date', reason: '无变化' });
+      continue;
+    }
+
+    if (ahead > 0 && behind > 0) {
+      report.push({
+        id: entity.id,
+        group: entity.group || '/',
+        action: 'skipped_conflict',
+        reason: `本地领先 ${ahead} 且远端领先 ${behind}（分叉冲突，保留现场）`,
+      });
+      continue;
+    }
+
+    const mergeRes = await runGit(['merge', '--ff-only', 'FETCH_HEAD'], { cwd: dir, timeoutMs });
+    if (!mergeRes.ok) {
+      report.push({
+        id: entity.id,
+        group: entity.group || '/',
+        action: 'skipped_conflict',
+        reason: `无法快进合并：${mergeRes.stderr.trim()}`,
+      });
+      continue;
+    }
+
+    ensureStubAndBulkLink(workspaceRoot, entity);
+    toRefresh.push(entity);
+    report.push({ id: entity.id, group: entity.group || '/', action: 'updated', reason: `快进更新 ${behind} 提交` });
+  }
+
+  if (registryDirty) {
+    saveRegistry(workspaceRoot, registry);
+  }
+  saveLocalState(workspaceRoot, localState);
+
+  // 刷新有变动或轻量实体的摘要（不覆写无权限实体的共享摘要）
+  const refreshRes = await extractAndUpdateSummary(workspaceRoot, toRefresh, {
+    source: opts.source || 'local',
+    timeoutMs,
+  });
+
+  // 若轻量实体实际无权限，同步修正 report 状态
+  for (const r of refreshRes.results) {
+    if (r.status === 'no_access') {
+      const item = report.find((x) => x.id === r.id && x.action === 'light_refreshed');
+      if (item) {
+        item.action = 'skipped_no_access';
+        item.reason = '无权限（轻量空壳，保留已有摘要）';
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    metaNotice: metaNotice.notice,
+    refreshed_at: refreshRes.summary.refreshed_at,
+    refresh_source: refreshRes.summary.refresh_source,
+    report,
+  };
+}
+
+function isProtectedBranchLocally(workspaceRoot, entity, config) {
+  // 1) 检查 .bulk/config.yaml 与实体级 protected_branches 显式清单
+  if ((config.protected_branches || []).includes(entity.branch)) {
+    return { protected: true, reason: '受保护分支（.bulk/config.yaml 显式清单）' };
+  }
+  if ((entity.protected_branches || []).includes(entity.branch)) {
+    return { protected: true, reason: '受保护分支（实体保护分支清单）' };
+  }
+  // 2) 检查子项目 AGENTS.md 中 merge-gate="pr"
+  const dir = entityAbsDir(workspaceRoot, entity);
+  const agentsPath = path.join(dir, 'AGENTS.md');
+  if (fs.existsSync(agentsPath)) {
+    const mg = parseAgentsMergeGate(fs.readFileSync(agentsPath, 'utf8'));
+    if (mg === 'pr') {
+      return { protected: true, reason: '受保护分支（子仓 AGENTS.md merge-gate="pr"）' };
+    }
+  }
+  return { protected: false, reason: null };
+}
+
+function askYesNo(promptText) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(promptText, (ans) => {
+      rl.close();
+      const s = String(ans || '').trim().toLowerCase();
+      resolve(s === 'y' || s === 'yes');
+    });
+  });
+}
+
+export async function pushWorkspace(workspaceRoot, opts = {}) {
+  const config = loadConfig(workspaceRoot);
+  const timeoutMs = (opts.timeout || config.sync.timeout_seconds || 30) * 1000;
+  const registry = loadRegistry(workspaceRoot);
+  const targets = filterEntitiesByScope(registry.repos, { group: opts.group, entityId: opts.entityId });
+
+  // 预检前先执行本地校验以获得各实体校验状态列
+  const valResult = await validateWorkspace(workspaceRoot, { group: opts.group, entityId: opts.entityId });
+  const precheck = [];
+
+  for (const entity of targets) {
+    const vStatus = valResult.perEntityStatus?.[entity.id] || '通过';
+
+    if (entity.archived) {
+      precheck.push({ id: entity.id, branch: entity.branch, ahead: 0, validationStatus: vStatus, eligible: false, skipReason: '已归档' });
+      continue;
+    }
+    if (!isEntityMaterialized(workspaceRoot, entity)) {
+      precheck.push({ id: entity.id, branch: entity.branch, ahead: 0, validationStatus: vStatus, eligible: false, skipReason: '未拉取空壳' });
+      continue;
+    }
+
+    const dir = entityAbsDir(workspaceRoot, entity);
+    const info = await getLocalRepoInfo(dir, { timeoutMs });
+    if (info.dirty) {
+      precheck.push({ id: entity.id, branch: entity.branch, ahead: 0, validationStatus: vStatus, eligible: false, skipReason: '存在未提交改动' });
+      continue;
+    }
+    if (info.branch !== entity.branch) {
+      precheck.push({
+        id: entity.id,
+        branch: entity.branch,
+        ahead: 0,
+        validationStatus: vStatus,
+        eligible: false,
+        skipReason: `当前签出非目标分支(${info.branch})`,
+      });
+      continue;
+    }
+
+    const prot = isProtectedBranchLocally(workspaceRoot, entity, config);
+    if (prot.protected) {
+      precheck.push({ id: entity.id, branch: entity.branch, ahead: 0, validationStatus: vStatus, eligible: false, skipReason: prot.reason });
+      continue;
+    }
+
+    const remote = await checkRemoteBehindAhead(dir, entity.branch, { timeoutMs });
+    if (!remote.ok) {
+      const reason =
+        remote.status === 'no_access'
+          ? '无权限'
+          : remote.status === 'timeout'
+            ? '网络超时'
+            : remote.error || remote.status;
+      precheck.push({ id: entity.id, branch: entity.branch, ahead: 0, validationStatus: vStatus, eligible: false, skipReason: reason });
+      continue;
+    }
+    if (remote.behind > 0) {
+      precheck.push({
+        id: entity.id,
+        branch: entity.branch,
+        ahead: remote.ahead,
+        validationStatus: vStatus,
+        eligible: false,
+        skipReason: `远端领先（${remote.behind} 提交）`,
+      });
+      continue;
+    }
+    if (remote.ahead === 0) {
+      precheck.push({ id: entity.id, branch: entity.branch, ahead: 0, validationStatus: vStatus, eligible: false, skipReason: '无待推提交' });
+      continue;
+    }
+
+    // 本地校验失败项默认标红跳过，需显式 --force-invalid 才推
+    if (vStatus === '失败' && !opts.forceInvalid) {
+      precheck.push({
+        id: entity.id,
+        branch: entity.branch,
+        ahead: remote.ahead,
+        validationStatus: '失败',
+        eligible: false,
+        skipReason: '[标红跳过] 本地校验失败（加 --force-invalid 强制推送）',
+      });
+      continue;
+    }
+
+    precheck.push({
+      id: entity.id,
+      branch: entity.branch,
+      ahead: remote.ahead,
+      validationStatus: vStatus,
+      eligible: true,
+      skipReason: null,
     });
   }
 
-  // 清理源仓已删除或不再匹配 sync_paths 的旧镜像文件
-  for (const existingRel of walkFiles(profile.syncedDir)) {
-    if (!writtenSet.has(existingRel)) {
-      fs.unlinkSync(path.join(profile.syncedDir, ...existingRel.split('/')));
+  const eligibleList = precheck.filter((p) => p.eligible);
+
+  // 非交互终端未传 --yes 时，仅输出预检清单并安全退出（不推送）
+  const isInteractive = Boolean(opts.isTTY ?? process.stdin.isTTY);
+  if (!opts.yes) {
+    if (!isInteractive) {
+      return {
+        ok: true,
+        dryRunNonInteractive: true,
+        precheck,
+        results: [],
+        notice: '非交互终端未传 --yes，已仅输出预检清单并安全退出，未执行任何推送。',
+      };
+    }
+    if (eligibleList.length === 0) {
+      return {
+        ok: true,
+        precheck,
+        results: [],
+        notice: '无可推送实体。',
+      };
+    }
+    if (opts.onPrecheckPrint) opts.onPrecheckPrint(precheck);
+    const confirmed = await askYesNo(`确认推送以上 ${eligibleList.length} 个实体？(y/N) `);
+    if (!confirmed) {
+      return {
+        ok: true,
+        cancelled: true,
+        precheck,
+        results: [],
+        notice: '已取消推送。',
+      };
     }
   }
-  removeEmptyDirs(profile.syncedDir, profile.syncedDir);
 
-  newEntities.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-
-  const nextMeta = {
-    repo: id,
-    git_url: gitUrl,
-    platform: detectHostPlatform(gitUrl),
-    branch,
-    head_commit: headInfo.sha,
-    head_commit_short: headInfo.shortSha,
-    repo_updated_at: headInfo.date,
-    synced_at: nowIso,
-    transport,
-    timestamp_precision: isShallow ? 'hash-diff' : 'git-log-exact',
-    status: 'ok',
-    entities: newEntities,
-  };
-
-  fs.writeFileSync(profile.metaPath, stringifyYaml(nextMeta) + '\n', 'utf8');
-  updateProfileSyncedLinks(profile, nextMeta);
+  // 执行推送
+  const results = [];
+  for (const item of precheck) {
+    if (!item.eligible) {
+      results.push({ id: item.id, action: 'skipped', reason: item.skipReason, validationStatus: item.validationStatus });
+      continue;
+    }
+    const entity = targets.find((r) => r.id === item.id);
+    const dir = entityAbsDir(workspaceRoot, entity);
+    const pushRes = await runGit(['push', 'origin', entity.branch], { cwd: dir, timeoutMs });
+    if (pushRes.ok) {
+      results.push({ id: item.id, action: 'pushed', reason: `已推送 ${item.ahead} 提交至 ${entity.branch}`, validationStatus: item.validationStatus });
+    } else {
+      const st = classifyGitError(pushRes.stderr, pushRes.killed);
+      const reason =
+        st === 'protected_rejected'
+          ? '受保护分支（远端拒收）'
+          : st === 'remote_ahead'
+            ? '远端领先（被拒收）'
+            : st === 'no_access'
+              ? '无权限'
+              : st === 'timeout'
+                ? '网络超时'
+                : pushRes.stderr.trim() || st;
+      results.push({ id: item.id, action: `skipped_${st}`, reason, validationStatus: item.validationStatus });
+    }
+  }
 
   return {
-    id,
-    status: 'synced',
-    head_commit: headInfo.shortSha,
-    entityCount: newEntities.length,
-    transport,
-    changed: true,
+    ok: true,
+    precheck,
+    results,
   };
-}
-
-export function extractChangelogBreaking(markdown) {
-  const norm = String(markdown || '').replace(/\r\n/g, '\n');
-  const lines = norm.split('\n');
-  let inBreaking = false;
-  let seenVersionBlocks = 0;
-  const items = [];
-
-  for (const line of lines) {
-    if (/^##\s+/.test(line)) {
-      seenVersionBlocks++;
-      inBreaking = false;
-      // 只检查顶部「未发布」和最近 1 个已发布版本
-      if (seenVersionBlocks > 2) break;
-      continue;
-    }
-    if (/^###\s+/.test(line)) {
-      inBreaking = /不兼容|breaking/i.test(line);
-      continue;
-    }
-    if (inBreaking && /^\s*[-*]\s+/.test(line)) {
-      const txt = line.replace(/^\s*[-*]\s+/, '').trim();
-      if (txt && txt !== '无' && !txt.startsWith('【')) {
-        items.push(txt);
-      }
-    }
-  }
-  return items;
-}
-
-export function extractDeclaredDependencies(syncedDir) {
-  const depDir = path.join(syncedDir, 'engineering-context', 'dependencies');
-  if (!fs.existsSync(depDir)) return [];
-  const deps = [];
-  for (const ent of fs.readdirSync(depDir, { withFileTypes: true })) {
-    if (!ent.isFile() || !ent.name.endsWith('.md') || ent.name.toLowerCase() === 'readme.md') {
-      continue;
-    }
-    const name = ent.name.replace(/\.md$/, '').replace(/__/g, '/');
-    deps.push(name);
-  }
-  return deps;
-}
-
-function buildMermaidGraph(edges, emptyLabel) {
-  if (edges.length === 0) {
-    return ['```mermaid', 'flowchart LR', `  empty["${emptyLabel}"]`, '```'].join('\n');
-  }
-  const sanitizeId = (s) => 'n_' + s.replace(/[^a-zA-Z0-9_]/g, '_');
-  const lines = ['```mermaid', 'flowchart LR'];
-  const seenNodes = new Set();
-  for (const { from, to, label } of edges) {
-    for (const node of [from, to]) {
-      if (!seenNodes.has(node)) {
-        seenNodes.add(node);
-        lines.push(`  ${sanitizeId(node)}["${node.replace(/"/g, "'")}"]`);
-      }
-    }
-    if (label) {
-      const short = label.replace(/"/g, "'").slice(0, 28);
-      lines.push(`  ${sanitizeId(from)} -->|"${short}"| ${sanitizeId(to)}`);
-    } else {
-      lines.push(`  ${sanitizeId(from)} --> ${sanitizeId(to)}`);
-    }
-  }
-  lines.push('```');
-  return lines.join('\n');
-}
-
-export function rebuildStatusAndGraphs(root, profiles, config) {
-  const relationsDir = path.join(root, '.bulk', 'relations');
-  const techFile = path.join(relationsDir, 'tech-deps.md');
-  const bizFile = path.join(relationsDir, 'business-deps.md');
-
-  // 1. 解析并刷新业务依赖图与技术依赖图
-  const techEdges = [];
-  if (fs.existsSync(techFile)) {
-    const raw = fs.readFileSync(techFile, 'utf8');
-    const tables = parseMarkdownTables(raw);
-    for (const t of tables) {
-      for (const r of t.rows) {
-        const from = stripCellDecorators(r['调用方'] || r['下游'] || '');
-        const to = stripCellDecorators(r['被调方'] || r['上游'] || '');
-        const via = stripCellDecorators(r['方式'] || '');
-        const api = stripCellDecorators(r['接口 / Topic / 包名'] || r['接口'] || '');
-        const verified = stripCellDecorators(r['核对日期'] || '');
-        if (from && to) {
-          techEdges.push({ from, to, via, api, verified, label: via || api });
-        }
-      }
-    }
-    const updated = replaceAutoBlock(
-      raw,
-      'GRAPH',
-      buildMermaidGraph(techEdges, '尚未登记技术依赖'),
-    );
-    fs.writeFileSync(techFile, updated, 'utf8');
-  }
-
-  const bizEdges = [];
-  if (fs.existsSync(bizFile)) {
-    const raw = fs.readFileSync(bizFile, 'utf8');
-    const tables = parseMarkdownTables(raw);
-    for (const t of tables) {
-      for (const r of t.rows) {
-        const from = stripCellDecorators(r['上游项目'] || '');
-        const to = stripCellDecorators(r['下游项目'] || '');
-        const desc = stripCellDecorators(r['依赖的业务能力与口径'] || '');
-        if (from && to) {
-          bizEdges.push({ from, to, label: desc });
-        }
-      }
-    }
-    const updated = replaceAutoBlock(
-      raw,
-      'GRAPH',
-      buildMermaidGraph(bizEdges, '尚未登记业务依赖'),
-    );
-    fs.writeFileSync(bizFile, updated, 'utf8');
-  }
-
-  // 2. 汇总所有项目状态、实体更新时间、漂移与告警
-  const now = new Date();
-  const staleDays = config.sync?.stale_days || 90;
-  const alerts = [];
-  const repoRows = [];
-  const allEntities = [];
-  const profileIds = new Set(profiles.map((p) => p.id));
-  const techEdgeSet = new Set(techEdges.map((e) => `${e.from}->${e.to}`));
-
-  let okCount = 0;
-  let noAccessCount = 0;
-  let errorCount = 0;
-
-  for (const p of profiles) {
-    const meta = loadMeta(root, p.id);
-    const topInfo = inspectTopLevelEntry(root, p.id);
-    const stateLabel = {
-      hydrated: '实体仓',
-      linked: '本机软链',
-      stub: '空壳',
-      missing: '未物化',
-      'broken-link': '⚠️断链',
-    }[topInfo.state] || topInfo.state;
-
-    if (!meta) {
-      repoRows.push(
-        `| [${p.id}](./repos/${p.id}/profile.md) | ${detectHostPlatform(p.data.git_url)} | ${stateLabel} | \`${p.data.default_branch}\` | — | — | ⏳ 未同步 |`,
-      );
-      continue;
-    }
-
-    if (meta.status === 'ok') okCount++;
-    else if (meta.status === 'no_access') {
-      noAccessCount++;
-      alerts.push(`🔒 \`${p.id}\` 无访问权限（已跳过，保留历史快照）`);
-    } else {
-      errorCount++;
-      alerts.push(`❌ \`${p.id}\` 同步失败（${meta.status}）：${(meta.error || '').split('\n')[0]}`);
-    }
-
-    const statusIcon =
-      meta.status === 'ok'
-        ? '✅ 已同步'
-        : meta.status === 'no_access'
-          ? '🔒 无权限'
-          : `⚠️ ${meta.status}`;
-
-    repoRows.push(
-      `| [${p.id}](./repos/${p.id}/profile.md) | ${meta.platform || detectHostPlatform(p.data.git_url)} | ${stateLabel} | \`${meta.branch}\` | \`${meta.head_commit_short || '—'}\` | ${formatShortTime(meta.repo_updated_at)} | ${statusIcon} |`,
-    );
-
-    // 收集实体更新时间
-    for (const ent of meta.entities || []) {
-      allEntities.push({
-        repo: p.id,
-        ...ent,
-      });
-    }
-
-    // 检查 CHANGELOG 不兼容变更与技术依赖核对时间漂移
-    const changelogPath = path.join(p.syncedDir, 'CHANGELOG.md');
-    if (fs.existsSync(changelogPath)) {
-      const breaking = extractChangelogBreaking(fs.readFileSync(changelogPath, 'utf8'));
-      const clEnt = (meta.entities || []).find((e) => e.path.toLowerCase() === 'changelog.md');
-      const clDate = clEnt?.updated_at?.slice(0, 10) || meta.repo_updated_at?.slice(0, 10);
-      if (breaking.length > 0 && clDate) {
-        const affected = techEdges.filter(
-          (e) => e.to === p.id && (!e.verified || e.verified < clDate),
-        );
-        for (const edge of affected) {
-          alerts.push(
-            `⚠️ \`${p.id}\` 的 \`CHANGELOG.md\`（${clDate}）含 ${breaking.length} 条不兼容变更，晚于技术依赖 \`${edge.from} → ${edge.to}\` 的核对日期（${edge.verified || '未填'}）`,
-          );
-        }
-      }
-    }
-
-    // 检查已同步的 dependencies/*.md 是否登记在 relations/tech-deps.md
-    for (const depName of extractDeclaredDependencies(p.syncedDir)) {
-      if (profileIds.has(depName) && !techEdgeSet.has(`${p.id}->${depName}`)) {
-        alerts.push(
-          `🔍 \`${p.id}\` 声明了依赖 \`${depName}\`（\`engineering-context/dependencies/${depName}.md\`），但尚未登记到 \`.bulk/relations/tech-deps.md\``,
-        );
-      }
-    }
-  }
-
-  // 检查技术依赖核对时间是否超过陈旧阈值
-  for (const edge of techEdges) {
-    if (edge.verified && /^\d{4}-\d{2}-\d{2}$/.test(edge.verified)) {
-      const diffDays = Math.floor((now - new Date(edge.verified)) / (1000 * 60 * 60 * 24));
-      if (diffDays > staleDays) {
-        alerts.push(
-          `🕒 技术依赖 \`${edge.from} → ${edge.to}\`（${edge.api || edge.via}）已 ${diffDays} 天未核对（上次：${edge.verified}）`,
-        );
-      }
-    }
-  }
-
-  allEntities.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-
-  const entityRows = allEntities.slice(0, 100).map((e) => {
-    const enc = e.path.split('/').map(encodeURIComponent).join('/');
-    return `| [${e.path}](./repos/${e.repo}/synced/${enc}) | \`${e.repo}\` | ${e.type} | ${formatShortTime(e.updated_at)} | \`${e.commit || '—'}\` |`;
-  });
-
-  const md = [
-    '# 全局同步状态与实体更新时间',
-    '',
-    `> 最近刷新：${formatLocalIso(now)} ｜ 项目总数：${profiles.length} ｜ 已同步：${okCount} ｜ 无权限：${noAccessCount} ｜ 异常：${errorCount}`,
-    '',
-    '## 漂移与关注项',
-    alerts.length > 0 ? alerts.map((a) => `- ${a}`).join('\n') : '- ✅ 当前无漂移或异常告警。',
-    '',
-    '## 项目总览',
-    '| 项目 | 平台 | 本地形态 | 分支 | HEAD | 仓库更新时间 | 同步状态 |',
-    '|---|---|---|---|---|---|---|',
-    repoRows.length > 0 ? repoRows.join('\n') : '| — | — | — | — | — | — | 尚未登记项目 |',
-    '',
-    '## 实体更新时间明细（按源仓最近更新倒序）',
-    '| 实体路径 | 所属项目 | 类型 | 源仓更新时间 | Commit |',
-    '|---|---|---|---|---|',
-    entityRows.length > 0 ? entityRows.join('\n') : '| — | — | — | — | — |',
-    '',
-  ].join('\n');
-
-  fs.writeFileSync(path.join(root, '.bulk', 'STATUS.md'), md, 'utf8');
-  return { alerts, entityCount: allEntities.length, okCount, noAccessCount, errorCount };
-}
-
-export async function syncWorkspace(root, opts = {}) {
-  const config = loadConfig(root);
-  const allProfiles = loadProfiles(root);
-  const pathsData = loadPaths(root);
-
-  const targets = opts.repo
-    ? allProfiles.filter((p) => p.id === opts.repo)
-    : allProfiles;
-
-  if (opts.repo && targets.length === 0) {
-    throw new Error(`未找到已登记项目：${opts.repo}`);
-  }
-
-  const concurrency = opts.concurrency || config.sync?.concurrency || 6;
-  const results = await mapWithConcurrency(targets, concurrency, (profile) =>
-    syncSingleRepo(root, profile, config, pathsData, opts),
-  );
-
-  const summary = rebuildStatusAndGraphs(root, allProfiles, config);
-  hydrateWorkspace(root);
-
-  return { results, summary };
 }

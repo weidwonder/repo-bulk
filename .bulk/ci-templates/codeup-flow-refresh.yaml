@@ -1,0 +1,36 @@
+# 阿里云效 Codeup Flow — repo_bulk 定时刷新与校验模板
+sources:
+  repo_bulk_src:
+    type: codeup
+    name: repo_bulk
+    endpoint: <your-codeup-repo-url>
+    branch: main
+    triggerEvents:
+      - push
+
+stages:
+  refresh_stage:
+    name: 刷新与校验
+    jobs:
+      refresh_and_validate:
+        name: 刷新脱敏摘要并执行程序化校验
+        runsOn: public/cn-beijing
+        steps:
+          setup_node:
+            step: SetupNode
+            with:
+              nodeVersion: '20'
+          run_refresh:
+            step: Command
+            with:
+              run: |
+                export GIT_TERMINAL_PROMPT=0
+                node .bulk/scripts/bulk.mjs refresh --source ci
+                node .bulk/scripts/bulk.mjs validate
+                if [ -n "$(git status --porcelain -- .bulk/summary.yaml .bulk/STATUS.md)" ]; then
+                  git config user.name "repo-bulk-bot"
+                  git config user.email "repo-bulk-bot@example.com"
+                  git add .bulk/summary.yaml .bulk/STATUS.md
+                  git commit -m "chore(bulk): refresh workspace summary [skip ci]"
+                  git push origin HEAD:main
+                fi
