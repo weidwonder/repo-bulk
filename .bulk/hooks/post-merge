@@ -1,0 +1,6 @@
+#!/bin/sh
+# repo_bulk post-merge hook: git pull 后自动物化新增项目空壳目录
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+if [ -f "$ROOT/.bulk/scripts/bulk.mjs" ]; then
+  node "$ROOT/.bulk/scripts/bulk.mjs" hydrate --quiet || true
+fi
