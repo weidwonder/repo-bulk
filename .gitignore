@@ -1,13 +1,18 @@
-# 顶层默认全部忽略（所有物化/拉取/软链的项目目录都在此处，不与父仓 Git 冲突）
+# 顶层默认全部忽略（所有逻辑仓库组及子项目目录都在此处，不与元仓库 Git 冲突）
 /*
 
-# 仅显式跟踪根目录以下元仓库受控项
+# 仅显式跟踪根目录以下元仓库受控项（与顶层保留名严格对齐）
 !.gitignore
 !AGENTS.md
+!README.md
+!GEMINI.md
+!CHANGELOG.md
 !docs/
+!engineering-context/
 !.bulk/
 
-# 忽略 .bulk/ 内的本机状态、缓存与临时文件
+# 忽略本机隔离状态、临时文件、worktree 与系统元数据
 .bulk/.local/
 .tmp/
+.worktrees/
 .DS_Store

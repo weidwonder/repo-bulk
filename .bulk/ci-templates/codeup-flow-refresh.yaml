@@ -1,0 +1,43 @@
+# 阿里云效 Codeup Flow — repo_bulk 定时刷新与校验模板
+# 注：云效 Flow 支持代码源事件触发（push）与定时触发（triggers.schedule / 流水线触发设置中配置 cron，如每 4 小时 0 */4 * * *）
+sources:
+  repo_bulk_src:
+    type: codeup
+    name: repo_bulk
+    endpoint: <your-codeup-repo-url>
+    branch: main
+    triggerEvents:
+      - push
+
+triggers:
+  # 定时刷新：每 4 小时执行一次（如云效控制台未启用 YAML triggers 字段，请在「流水线触发设置 -> 定时触发」填写相同 cron）
+  schedule:
+    cron: '0 */4 * * *'
+    timezone: Asia/Shanghai
+
+stages:
+  refresh_stage:
+    name: 刷新与校验
+    jobs:
+      refresh_and_validate:
+        name: 刷新脱敏摘要并执行程序化校验
+        runsOn: public/cn-beijing
+        steps:
+          setup_node:
+            step: SetupNode
+            with:
+              nodeVersion: '20'
+          run_refresh:
+            step: Command
+            with:
+              run: |
+                export GIT_TERMINAL_PROMPT=0
+                node .bulk/scripts/bulk.mjs refresh --source ci
+                node .bulk/scripts/bulk.mjs validate
+                if [ -n "$(git status --porcelain -- .bulk/summary.yaml .bulk/STATUS.md)" ]; then
+                  git config user.name "repo-bulk-bot"
+                  git config user.email "repo-bulk-bot@example.com"
+                  git add .bulk/summary.yaml .bulk/STATUS.md
+                  git commit -m "chore(bulk): refresh workspace summary [skip ci]"
+                  git push origin HEAD:main
+                fi

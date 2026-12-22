@@ -1,4 +1,4 @@
-// 零依赖 YAML 子集解析/序列化 + Markdown frontmatter / 表格 / AUTO 区块工具
+// 零依赖 YAML 子集解析/序列化 + Markdown frontmatter / 表格工具
 
 function stripInlineComment(raw) {
   let inSingle = false;
@@ -186,12 +186,11 @@ function parseSequence(tokens, idx, seqIndent) {
 
     const colonIdx = findKeyColon(rest);
     if (colonIdx !== -1 && !rest.startsWith('"') && !rest.startsWith("'") && !rest.startsWith('[')) {
-      // 行内开启一个对象项，如 `- path: a/b.md`
       const itemObj = {};
       const key = parseKey(rest.slice(0, colonIdx));
       const valRaw = stripInlineComment(rest.slice(colonIdx + 1)).trim();
       const itemIndent = seqIndent + 2;
-      if (valRaw) {
+      if (valRaw !== '') {
         itemObj[key] = parseScalar(valRaw);
       } else if (idx < tokens.length && tokens[idx].indent > itemIndent) {
         const nested = parseBlock(tokens, idx, tokens[idx].indent);
@@ -200,7 +199,6 @@ function parseSequence(tokens, idx, seqIndent) {
       } else {
         itemObj[key] = null;
       }
-      // 读取该对象项其余同级键
       if (idx < tokens.length && tokens[idx].indent >= itemIndent) {
         const more = parseMapping(tokens, idx, tokens[idx].indent);
         Object.assign(itemObj, more.value);
@@ -243,7 +241,6 @@ function parseMapping(tokens, idx, mapIndent) {
       tokens[idx].indent === mapIndent &&
       (tokens[idx].text === '-' || tokens[idx].text.startsWith('- '))
     ) {
-      // 允许无额外缩进的序列紧跟在键下方
       const child = parseSequence(tokens, idx, mapIndent);
       obj[key] = child.value;
       idx = child.next;
@@ -263,7 +260,7 @@ export function parseYaml(text) {
 function needsQuoting(str) {
   if (str === '') return true;
   if (/^\s|\s$/.test(str)) return true;
-  if (/[\n\r\t]/.test(str)) return true;
+  if (/[\n\r\t\\"]/.test(str)) return true;
   if (/^(true|false|null|~)$/i.test(str)) return true;
   if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(str)) return true;
   if (/^[@*&!?,[\]{}"'|>`%-]/.test(str)) return true;
@@ -284,6 +281,12 @@ function formatScalar(val) {
   return needsQuoting(str) ? JSON.stringify(str) : str;
 }
 
+function formatScalarOrEmpty(v) {
+  if (Array.isArray(v) && v.length === 0) return '[]';
+  if (v && typeof v === 'object' && Object.keys(v).length === 0) return '{}';
+  return formatScalar(v);
+}
+
 export function stringifyYaml(value, indent = 0) {
   const pad = ' '.repeat(indent);
   if (value === null || value === undefined || typeof value !== 'object') {
@@ -294,14 +297,18 @@ export function stringifyYaml(value, indent = 0) {
     const lines = [];
     for (const item of value) {
       if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
-        const keys = Object.keys(item);
+        const keys = Object.keys(item).filter((k) => item[k] !== undefined);
         if (keys.length === 0) {
           lines.push(`${pad}- {}`);
         } else {
           keys.forEach((k, idx) => {
             const v = item[k];
             const prefix = idx === 0 ? `${pad}- ` : `${pad}  `;
-            if (v !== null && typeof v === 'object' && ((Array.isArray(v) && v.length > 0) || (!Array.isArray(v) && Object.keys(v).length > 0))) {
+            if (
+              v !== null &&
+              typeof v === 'object' &&
+              ((Array.isArray(v) && v.length > 0) || (!Array.isArray(v) && Object.keys(v).length > 0))
+            ) {
               lines.push(`${prefix}${formatKey(k)}:`);
               lines.push(stringifyYaml(v, indent + 4));
             } else {
@@ -319,18 +326,15 @@ export function stringifyYaml(value, indent = 0) {
     return lines.join('\n');
   }
 
-  const keys = Object.keys(value);
+  const keys = Object.keys(value).filter((k) => value[k] !== undefined);
   if (keys.length === 0) return '{}';
   const lines = [];
   for (const k of keys) {
     const v = value[k];
-    if (v === undefined) continue;
     if (v !== null && typeof v === 'object') {
       if (Array.isArray(v)) {
         if (v.length === 0) {
           lines.push(`${pad}${formatKey(k)}: []`);
-        } else if (v.every((x) => typeof x !== 'object' && String(x).length < 24) && v.length <= 5 && k === 'domains') {
-          lines.push(`${pad}${formatKey(k)}: [${v.map((x) => formatScalar(x)).join(', ')}]`);
         } else {
           lines.push(`${pad}${formatKey(k)}:`);
           lines.push(stringifyYaml(v, indent + 2));
@@ -346,12 +350,6 @@ export function stringifyYaml(value, indent = 0) {
     }
   }
   return lines.join('\n');
-}
-
-function formatScalarOrEmpty(v) {
-  if (Array.isArray(v) && v.length === 0) return '[]';
-  if (v && typeof v === 'object' && Object.keys(v).length === 0) return '{}';
-  return formatScalar(v);
 }
 
 export function parseFrontmatter(markdown) {
@@ -409,7 +407,14 @@ export function parseMarkdownTables(markdown) {
       const r = lines[j].trim();
       if (!r.startsWith('|')) break;
       const cells = splitRow(r);
-      const isExample = cells[0]?.startsWith('（示例）') || cells[0]?.startsWith('(示例)') || cells[0] === '—';
+      const firstCell = stripCellDecorators(cells[0] || '');
+      const isExample =
+        firstCell.startsWith('（示例）') ||
+        firstCell.startsWith('(示例)') ||
+        firstCell === '—' ||
+        firstCell === '-' ||
+        firstCell === '' ||
+        (firstCell.startsWith('【') && firstCell.endsWith('】'));
       if (!isExample) {
         const rowObj = {};
         headers.forEach((h, idx) => {
@@ -419,24 +424,8 @@ export function parseMarkdownTables(markdown) {
       }
       j++;
     }
-    tables.push({ headers, rows });
+    tables.push({ headers, rows, startLine: i + 1 });
     i = j - 1;
   }
   return tables;
-}
-
-export function replaceAutoBlock(content, markerName, newInner) {
-  const startTag = `<!-- AUTO:${markerName}:START -->`;
-  const endTag = `<!-- AUTO:${markerName}:END -->`;
-  const replacement = `${startTag}\n${newInner.trimEnd()}\n${endTag}`;
-  const startIdx = content.indexOf(startTag);
-  const endIdx = content.indexOf(endTag);
-  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-    return (
-      content.slice(0, startIdx) +
-      replacement +
-      content.slice(endIdx + endTag.length)
-    );
-  }
-  return `${content.trimEnd()}\n\n${replacement}\n`;
 }

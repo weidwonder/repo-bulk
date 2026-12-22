@@ -1,7 +1,7 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-22'
 last_confirmed: '2026-12-22'
 authority_refs:
   - 'repo_bulk 大系统元仓库文档体系、设计优先 Markdown 架构文档（docs/ARCHITECTURE.md 固定预期依赖表）与集中式子项目定位卡（.bulk/repos/<id>/profile.md，≤5K 字符）'
@@ -12,6 +12,8 @@ authority_refs:
   - '嵌套仓库组、精准登记（add）、移除（remove）、同仓多分支分身、白名单保护级联引入与按权限安全批量同步（pull/push）规则'
   - '下游升级自主程序化侦测、上游 Spec 兼容取舍反查触发与设计 vs 现实架构漂移校验规则'
 ---
+
+> **已归档（2026-12-22）｜lifecycle: merged**：本 PRD 需求已全部实现并归并至 `docs/REQUIREMENTS.md`。与现行文档冲突时**以现行为准**，MUST NOT 据本文实施。
 
 # repo_bulk（大系统级多仓库元工作区）PRD
 
