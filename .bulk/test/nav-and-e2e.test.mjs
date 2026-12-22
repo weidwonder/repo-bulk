@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -78,6 +79,18 @@ describe('分层 Agent 导航（nav）与仓库不变量 E2E', () => {
       assert.equal(kw.code, 0);
       assert.match(kw.stdout, /svc-a/);
       assert.match(kw.stdout, /svc-b/);
+
+      // 回归验证：经符号链接路径执行 bulk.mjs（含空格/中文路径兼容）不会静默退出
+      const linkDir = path.join(sandbox, '软链 调用');
+      fs.mkdirSync(linkDir, { recursive: true });
+      const linkedScript = path.join(linkDir, 'bulk-link.mjs');
+      fs.symlinkSync(path.join(WORKTREE_ROOT, '.bulk', 'scripts', 'bulk.mjs'), linkedScript);
+      const viaLink = spawnSync(process.execPath, [linkedScript, 'nav', '--workspace', wsDir], {
+        cwd: linkDir,
+        encoding: 'utf8',
+      });
+      assert.equal(viaLink.status, 0, viaLink.stderr);
+      assert.match(viaLink.stdout, /svc-b/, '经符号链接调用 bulk.mjs 必须真正执行并输出导航内容');
     } finally {
       cleanupDir(sandbox);
     }

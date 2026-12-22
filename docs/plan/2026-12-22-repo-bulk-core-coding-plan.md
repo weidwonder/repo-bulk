@@ -1,12 +1,14 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-22'
 last_confirmed: '2026-12-22'
 authority_refs:
   - 'repo_bulk .bulk/scripts/ 模块拆分与 CLI 子命令接口签名'
   - 'repo_bulk 双层状态隔离（.bulk/summary.yaml vs .bulk/.local/state.yaml）实现方案'
 ---
+
+> **已归档（2026-12-22）｜lifecycle: merged**：本实施计划全部 5 个任务已执行完毕并经四轴代码评审门通过。与现行文档冲突时**以现行为准**，现行口径见 `docs/spec/2026-12-22-repo-bulk-core-eng-spec.md` 与 `docs/REQUIREMENTS.md`。
 
 # repo_bulk 核心引擎 Coding Plan
 

@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { queryNav } from './lib/nav.mjs';
 import { findWorkspaceRoot } from './lib/store.mjs';
 import {
@@ -390,9 +392,18 @@ async function main() {
   }
 }
 
-// 仅作为主脚本执行时运行 main，支持单测直接导入纯格式化函数
-const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
-if (isDirectRun) {
+// 仅作为主脚本执行时运行 main，支持单测直接导入纯格式化函数；
+// 用 realpathSync + fileURLToPath 兼容软链调用（含子仓挂载 .bulk）、含空格/中文目录与 Windows 盘符路径。
+function isDirectRun() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  }
+}
+
+if (isDirectRun()) {
   main().catch((err) => {
     console.error(`执行异常：${err?.stack || err}`);
     process.exit(1);

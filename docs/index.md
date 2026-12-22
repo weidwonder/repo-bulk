@@ -12,13 +12,12 @@
 
 ## 现行设计与规范（`docs/spec/`）
 
-- **[repo_bulk PRD](./spec/2026-12-22-repo-bulk-PRD.md)** — 大系统级多仓库元工作区产品需求定稿文档。
 - **[repo_bulk 顶层架构 Overview](./spec/2026-12-22-repo-bulk-overview.md)** — `dw-system` 与 `repo_bulk` 跨仓协同边界、模块划分、通信契约与端到端不变量。
 - **[repo_bulk 核心引擎技术 Spec](./spec/2026-12-22-repo-bulk-core-eng-spec.md)** — 数据模型、11 条 CLI 子命令、纯程序化校验与门控引擎规格（FR-001..FR-022 / AC-001..AC-012）。
 
-## 进行中的计划（`docs/plan/`）
+## 报告（`docs/report/`）
 
-- **[repo_bulk 核心引擎 Coding Plan](./plan/2026-12-22-repo-bulk-core-coding-plan.md)** — 5 个实施任务、测试计划与替换清单核销表。
+- **[repo_bulk 核心引擎 · 代码评审门报告](./report/2026-12-22-repo-bulk-core-review-report.md)** — 四轴两轮评审的发现与处置，全部 P0/P1 已清零。
 
 ## 归档
 

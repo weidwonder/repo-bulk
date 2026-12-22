@@ -9,7 +9,7 @@ sourceOfTruth: true
 
 # repo_bulk — 产品需求真相源
 
-> 本文只描述当前分支已实现的功能现状；尚未实现事项登记于 [docs/TODO.md](./TODO.md)。
+> 本文只描述 `main` 分支已实现的功能现状；尚未实现事项登记于 [docs/TODO.md](./TODO.md)。
 
 ## 这是什么
 
