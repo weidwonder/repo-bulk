@@ -420,3 +420,25 @@ export function filterEntitiesByScope(repos, { group, entityId } = {}) {
   }
   return list;
 }
+
+/**
+ * 有界并发执行器：按 concurrency 上限并发执行，按输入顺序返回结果以保证输出确定性。
+ */
+export async function mapWithConcurrency(items, concurrency, fn) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+  const limit = Math.max(1, Math.min(Number(concurrency) || 1, list.length));
+  const results = new Array(list.length);
+  let nextIdx = 0;
+
+  async function worker() {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= list.length) break;
+      results[idx] = await fn(list[idx], idx);
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results;
+}

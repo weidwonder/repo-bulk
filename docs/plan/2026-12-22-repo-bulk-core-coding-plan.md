@@ -55,7 +55,7 @@ authority_refs:
 - Produces:
   - `git.mjs`: `hasCredentialsInUrl(url)`, `normalizeGitUrl(url)`, `sanitizeBranchForId(branch)`, `runGit`, `lsRemoteHead`, `probeDefaultBranch`, `getLocalRepoInfo`, `hasActiveWorktrees(dir)`, `checkRemoteBehindAhead(dir, branch)`, `isPathIgnoredByGit(dir, relPath)`, `extractRemoteTwoFiles(url, branch, tmpBaseDir, opts)`
   - `semver.mjs`: `parseSemver(v)`, `compareSemver(a, b)`, `defaultRangeFor(version)`, `isValidRange(range)`, `satisfiesRange(version, range)`, `validateReleaseBump(prevVer, newVer, hasBreaking)`
-  - `parsers.mjs`: `parseDependencyFile(raw, fileName)`, `parseChangelog(raw)`, `parseBuildManifests(repoDir)`, `parseExpectedDepsTable(archMarkdown)`, `parseAgentsMergeGate(agentsMarkdown)`, `parseProfileOneLiner(profileRaw)`
+  - `parsers.mjs`: `parseDependencyFile(raw, fileName)`, `parseChangelog(raw)`, `parseBuildManifests(repoDir)`, `parseExpectedDepsTable(archMarkdown)`, `parseAgentsMergeGate(agentsMarkdown)`, `parseProfileCard(raw)`
   - `store.mjs`: `RESERVED_TOP_NAMES`, `validateGroupPath(group, workspaceRoot, registry)`, `validateEntityId(id)`, `entityRelDir(entity)`, `ensureStubAndBulkLink(workspaceRoot, entity)`, `writeProfileSkeleton(workspaceRoot, entity)`, `loadConfig/saveRegistry/loadSummary/saveSummary/loadLocalState/saveLocalState`
 
 ---

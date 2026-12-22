@@ -4,6 +4,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
+ * 防止 Git 参数注入：拒绝空值、以 '-' 开头的参数以及包含控制字符 (\r \n \0) 的输入。
+ */
+export function assertSafeGitArg(value, label = 'git 参数') {
+  if (value === null || value === undefined || typeof value !== 'string') {
+    throw new Error(`非法的 ${label}：不能为空`);
+  }
+  const s = value.trim();
+  if (!s) {
+    throw new Error(`非法的 ${label}：不能为空`);
+  }
+  if (s.startsWith('-')) {
+    throw new Error(`拒绝潜在 Git 选项注入（${label} 禁止以 "-" 开头）：${s}`);
+  }
+  if (/[\r\n\0]/.test(s)) {
+    throw new Error(`非法的 ${label}：禁止包含控制字符`);
+  }
+  return s;
+}
+
+/**
  * 检测仓库地址是否包含明文账号/密码/Token 凭据。
  * 放行标准无密码 SSH（如 git@github.com:org/repo.git 或 ssh://git@host/org/repo.git）；
  * 拒绝任何 HTTP(S) 中的 userinfo（user@ / user:pass@ / token@）、SSH/Git URL 中的密码（user:pass@）、
@@ -36,8 +56,8 @@ export function hasCredentialsInUrl(rawUrl) {
   try {
     u = new URL(cleaned);
   } catch {
-    // 非法 URL 但包含 user:pass@ 形态时按含凭据拒绝
-    return /:\/\/[^/\s]*:[^/\s]*@/.test(cleaned);
+    // 非法 URL 包含 user:pass@ 或 http(s)://userinfo@ 形态时一律按含凭据拒绝
+    return /:\/\/[^/\s]*:[^/\s]*@/.test(cleaned) || /^https?:\/\/[^/\s]*@/i.test(cleaned);
   }
 
   const proto = u.protocol.toLowerCase();
@@ -49,7 +69,7 @@ export function hasCredentialsInUrl(rawUrl) {
   if (proto === 'http:' || proto === 'https:') {
     if (u.username || u.password) return true;
   } else {
-    // ssh:// / git:// 允许无密码用户名（如 git@），但禁止密码或形如 token 的长凭据
+    // ssh:// / git:// 放行无密码用户名（如 git@），禁止携带密码
     if (u.password) return true;
   }
 
@@ -221,7 +241,9 @@ export function runGit(args, options = {}) {
 }
 
 export async function lsRemoteHead(gitUrl, branch, opts = {}) {
-  const res = await runGit(['ls-remote', '--heads', gitUrl, branch], opts);
+  const safeUrl = assertSafeGitArg(gitUrl, '仓库地址');
+  const safeBranch = assertSafeGitArg(branch, '目标分支');
+  const res = await runGit(['ls-remote', '--heads', '--', safeUrl, safeBranch], opts);
   if (!res.ok) {
     return {
       ok: false,
@@ -233,12 +255,12 @@ export async function lsRemoteHead(gitUrl, branch, opts = {}) {
   const line = res.stdout
     .split('\n')
     .map((l) => l.trim())
-    .find((l) => l.endsWith(`refs/heads/${branch}`));
+    .find((l) => l.endsWith(`refs/heads/${safeBranch}`));
   if (!line) {
     return {
       ok: false,
       status: 'branch_not_found',
-      error: `远端不存在分支 ${branch}`,
+      error: `远端不存在分支 ${safeBranch}`,
       sha: null,
     };
   }
@@ -251,7 +273,8 @@ export async function lsRemoteHead(gitUrl, branch, opts = {}) {
 }
 
 export async function probeDefaultBranch(gitUrl, opts = {}) {
-  const res = await runGit(['ls-remote', '--symref', gitUrl, 'HEAD'], opts);
+  const safeUrl = assertSafeGitArg(gitUrl, '仓库地址');
+  const res = await runGit(['ls-remote', '--symref', '--', safeUrl, 'HEAD'], opts);
   if (!res.ok) {
     return {
       ok: false,
@@ -309,7 +332,6 @@ export async function checkRemoteBehindAhead(dir, branch, opts = {}) {
   const remote = await lsRemoteHead(info.remote_url, targetBranch, opts);
   if (!remote.ok) {
     if (remote.status === 'branch_not_found') {
-      // 远端尚未建该分支：若本地有提交则视为领先
       const cntRes = await runGit(['rev-list', '--count', 'HEAD'], { cwd: dir, ...opts });
       const ahead = cntRes.ok ? Number(cntRes.stdout.trim()) || 0 : 0;
       return { ok: true, status: 'new_branch', ahead, behind: 0, branch: targetBranch, localSha: info.head_sha, remoteSha: null };
@@ -323,7 +345,6 @@ export async function checkRemoteBehindAhead(dir, branch, opts = {}) {
 
   const hasRemoteObj = await runGit(['cat-file', '-e', `${remote.sha}^{commit}`], { cwd: dir, ...opts });
   if (!hasRemoteObj.ok) {
-    // 远端存在本地尚无的提交 => 本地落后（远端领先）
     return { ok: true, status: 'behind', ahead: 0, behind: 1, branch: targetBranch, localSha: info.head_sha, remoteSha: remote.sha };
   }
 
@@ -345,18 +366,52 @@ export async function isPathIgnoredByGit(dir, relPath, opts = {}) {
 }
 
 /**
- * 仅从远端目标分支定向提取两类文件：
- * 1) engineering-context/dependencies/*.md（仅顶层文件，排除 README.md 与全部子目录）
+ * 从指定本地 Git 仓库的 ref 读取契约双文件（复用于远端提取与本地非目标分支读取）：
+ * 1) engineering-context/dependencies/*.md（仅顶层 blob，严格忽略子目录与 README.md）
  * 2) 仓库根 CHANGELOG.md
- * 临时目录严格创建于 tmpBaseDir（即 <workspaceRoot>/.tmp/），并在 finally 清理。
+ */
+export async function readTwoFilesFromGitRef(cwd, ref, opts = {}) {
+  const safeRef = assertSafeGitArg(ref, 'git ref');
+  const dependencies = [];
+  const treeRes = await runGit(['ls-tree', safeRef, '--', 'engineering-context/dependencies/'], { cwd, ...opts });
+  if (treeRes.ok && treeRes.stdout.trim()) {
+    for (const line of treeRes.stdout.trim().split('\n')) {
+      const m = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\t(.+)$/);
+      if (!m) continue;
+      const [, type, filePath] = m;
+      if (type !== 'blob') continue;
+      const base = path.posix.basename(filePath);
+      if (!base.endsWith('.md') || base.toLowerCase() === 'readme.md') continue;
+      const showRes = await runGit(['show', `${safeRef}:${filePath}`], { cwd, ...opts });
+      if (showRes.ok) {
+        dependencies.push({ fileName: base, content: showRes.stdout });
+      }
+    }
+  }
+
+  let changelog = null;
+  const clRes = await runGit(['show', `${safeRef}:CHANGELOG.md`], { cwd, ...opts });
+  if (clRes.ok) {
+    changelog = clRes.stdout;
+  }
+
+  const headRes = await runGit(['rev-parse', '--short=8', safeRef], { cwd, ...opts });
+  const commit = headRes.ok ? headRes.stdout.trim() : null;
+
+  return { commit, dependencies, changelog };
+}
+
+/**
+ * 仅从远端目标分支定向提取两类文件；临时目录严格创建于 tmpBaseDir（<workspaceRoot>/.tmp/），并在 finally 清理。
  */
 export async function extractRemoteTwoFiles(gitUrl, branch, tmpBaseDir, opts = {}) {
+  const safeUrl = assertSafeGitArg(gitUrl, '仓库地址');
+  const safeBranch = assertSafeGitArg(branch, '目标分支');
   fs.mkdirSync(tmpBaseDir, { recursive: true });
   const scratchDir = path.join(tmpBaseDir, `extract-${crypto.randomUUID()}`);
 
   try {
-    // 先探测分支与权限
-    const probe = await lsRemoteHead(gitUrl, branch, opts);
+    const probe = await lsRemoteHead(safeUrl, safeBranch, opts);
     if (!probe.ok) {
       return {
         ok: false,
@@ -368,15 +423,14 @@ export async function extractRemoteTwoFiles(gitUrl, branch, tmpBaseDir, opts = {
       };
     }
 
-    // 优先使用 blobless partial clone (--no-checkout)，不支持则回退 --depth=1 --no-checkout
     let cloneRes = await runGit(
-      ['clone', '--filter=blob:none', '--depth=1', '--single-branch', '--branch', branch, '--no-checkout', gitUrl, scratchDir],
+      ['clone', '--filter=blob:none', '--depth=1', '--single-branch', '--branch', safeBranch, '--no-checkout', '--', safeUrl, scratchDir],
       opts,
     );
     if (!cloneRes.ok && isPartialCloneUnsupported(cloneRes.stderr)) {
       fs.rmSync(scratchDir, { recursive: true, force: true });
       cloneRes = await runGit(
-        ['clone', '--depth=1', '--single-branch', '--branch', branch, '--no-checkout', gitUrl, scratchDir],
+        ['clone', '--depth=1', '--single-branch', '--branch', safeBranch, '--no-checkout', '--', safeUrl, scratchDir],
         opts,
       );
     }
@@ -391,40 +445,12 @@ export async function extractRemoteTwoFiles(gitUrl, branch, tmpBaseDir, opts = {
       };
     }
 
-    const headRes = await runGit(['rev-parse', '--short=8', 'HEAD'], { cwd: scratchDir, ...opts });
-    const commit = headRes.ok ? headRes.stdout.trim() : probe.sha.slice(0, 8);
-
-    // 1) 提取 engineering-context/dependencies/ 仅顶层 *.md（使用 ls-tree 非递归，排除 tree 子目录与 README.md）
-    const dependencies = [];
-    const treeRes = await runGit(['ls-tree', 'HEAD', 'engineering-context/dependencies/'], { cwd: scratchDir, ...opts });
-    if (treeRes.ok && treeRes.stdout.trim()) {
-      for (const line of treeRes.stdout.trim().split('\n')) {
-        // 格式：<mode> <type> <sha>\t<path>
-        const m = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\t(.+)$/);
-        if (!m) continue;
-        const [, type, filePath] = m;
-        if (type !== 'blob') continue; // 严格忽略子目录（依赖仓事实卡）
-        const base = path.posix.basename(filePath);
-        if (!base.endsWith('.md') || base.toLowerCase() === 'readme.md') continue;
-        const showRes = await runGit(['show', `HEAD:${filePath}`], { cwd: scratchDir, ...opts });
-        if (showRes.ok) {
-          dependencies.push({ fileName: base, content: showRes.stdout });
-        }
-      }
-    }
-
-    // 2) 提取仓库根 CHANGELOG.md
-    let changelog = null;
-    const clRes = await runGit(['show', 'HEAD:CHANGELOG.md'], { cwd: scratchDir, ...opts });
-    if (clRes.ok) {
-      changelog = clRes.stdout;
-    }
-
+    const { commit, dependencies, changelog } = await readTwoFilesFromGitRef(scratchDir, 'HEAD', opts);
     return {
       ok: true,
       status: 'ok',
       error: null,
-      commit,
+      commit: commit || probe.sha.slice(0, 8),
       dependencies,
       changelog,
     };

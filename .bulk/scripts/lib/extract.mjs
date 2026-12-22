@@ -3,7 +3,7 @@ import path from 'node:path';
 import {
   extractRemoteTwoFiles,
   getLocalRepoInfo,
-  normalizeGitUrl,
+  readTwoFilesFromGitRef,
   runGit,
 } from './git.mjs';
 import {
@@ -19,6 +19,7 @@ import {
   loadLocalState,
   loadRegistry,
   loadSummary,
+  mapWithConcurrency,
   profilePath,
   saveLocalState,
   saveSummary,
@@ -41,7 +42,7 @@ export async function readLocalTwoFiles(repoDir, targetBranch, opts = {}) {
     const depsDir = path.join(repoDir, 'engineering-context', 'dependencies');
     if (fs.existsSync(depsDir) && fs.statSync(depsDir).isDirectory()) {
       for (const entry of fs.readdirSync(depsDir, { withFileTypes: true })) {
-        if (!entry.isFile()) continue; // 严格忽略子目录（依赖仓事实卡）
+        if (!entry.isFile()) continue;
         if (!entry.name.endsWith('.md')) continue;
         if (entry.name.toLowerCase() === 'readme.md') continue;
         const content = fs.readFileSync(path.join(depsDir, entry.name), 'utf8');
@@ -63,14 +64,13 @@ export async function readLocalTwoFiles(repoDir, targetBranch, opts = {}) {
     };
   }
 
-  // 非目标分支时从 git ref 读取目标分支
+  // 非目标分支时复用 readTwoFilesFromGitRef 从 git ref 读取目标分支
   const refCandidates = [targetBranch, `origin/${targetBranch}`];
   let resolvedRef = null;
   for (const ref of refCandidates) {
     const check = await runGit(['rev-parse', '--verify', '--short=8', ref], { cwd: repoDir, ...opts });
     if (check.ok) {
       resolvedRef = ref;
-      commit = check.stdout.trim();
       break;
     }
   }
@@ -86,34 +86,15 @@ export async function readLocalTwoFiles(repoDir, targetBranch, opts = {}) {
     };
   }
 
-  const treeRes = await runGit(['ls-tree', resolvedRef, 'engineering-context/dependencies/'], { cwd: repoDir, ...opts });
-  if (treeRes.ok && treeRes.stdout.trim()) {
-    for (const line of treeRes.stdout.trim().split('\n')) {
-      const m = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\t(.+)$/);
-      if (!m) continue;
-      const [, type, filePath] = m;
-      if (type !== 'blob') continue;
-      const base = path.posix.basename(filePath);
-      if (!base.endsWith('.md') || base.toLowerCase() === 'readme.md') continue;
-      const showRes = await runGit(['show', `${resolvedRef}:${filePath}`], { cwd: repoDir, ...opts });
-      if (showRes.ok) {
-        dependencies.push({ fileName: base, content: showRes.stdout });
-      }
-    }
-  }
-  const clRes = await runGit(['show', `${resolvedRef}:CHANGELOG.md`], { cwd: repoDir, ...opts });
-  if (clRes.ok) {
-    changelog = clRes.stdout;
-  }
-
+  const refData = await readTwoFilesFromGitRef(repoDir, resolvedRef, opts);
   return {
     ok: true,
     status: 'ok',
     error: null,
     mode: 'local_ref',
-    commit,
-    dependencies,
-    changelog,
+    commit: refData.commit,
+    dependencies: refData.dependencies,
+    changelog: refData.changelog,
   };
 }
 
@@ -126,7 +107,6 @@ export async function extractEntityTwoFiles(workspaceRoot, entity, opts = {}) {
     const dir = entityAbsDir(workspaceRoot, entity);
     const localRes = await readLocalTwoFiles(dir, entity.branch, { timeoutMs });
     if (localRes.ok) return localRes;
-    // 若本地缺目标分支则回退远端
   }
   const remoteRes = await extractRemoteTwoFiles(entity.git_url, entity.branch, tmpBaseDir(workspaceRoot), { timeoutMs });
   return {
@@ -171,7 +151,45 @@ export function buildSanitizedEntitySummary(workspaceRoot, entity, extracted, al
     interfaces: d.usages.map((u) => u.interface_name),
   }));
 
+  // 仅保留脱敏后的格式/范围/凭据规则问题（不含调用点或源码路径），供空壳/轻量实体校验复用
+  const dep_validation_issues = [];
+  for (const d of parsedDeps) {
+    if (d.has_credentials) {
+      dep_validation_issues.push({
+        level: 'error',
+        rule: 'dep-credentials',
+        message: `${d.file_name}: 仓库地址含明文凭据，严禁入库`,
+        never_downgrade: true,
+      });
+    }
+    for (const errMsg of d.errors) {
+      if (errMsg.includes('凭据')) continue;
+      dep_validation_issues.push({
+        level: 'error',
+        rule: 'dep-format',
+        message: errMsg,
+        never_downgrade: false,
+      });
+    }
+    for (const warnMsg of d.warnings) {
+      dep_validation_issues.push({
+        level: 'warning',
+        rule: 'dep-format',
+        message: warnMsg,
+        never_downgrade: false,
+      });
+    }
+  }
+
   const parsedCl = extracted.changelog !== null ? parseChangelog(extracted.changelog) : null;
+  const changelog_issues = [];
+  if (parsedCl) {
+    if (!parsedCl.unreleased) {
+      changelog_issues.push('CHANGELOG.md 缺少顶部「## 未发布」节');
+    } else if (parsedCl.unreleased.unknown_subsections.length > 0) {
+      changelog_issues.push(`CHANGELOG.md 「## 未发布」含非法小节：${parsedCl.unreleased.unknown_subsections.join(', ')}`);
+    }
+  }
 
   return {
     id: entity.id,
@@ -180,9 +198,11 @@ export function buildSanitizedEntitySummary(workspaceRoot, entity, extracted, al
     current_version: parsedCl ? parsedCl.current_version : '未发布',
     has_unreleased_entries: parsedCl ? parsedCl.has_unreleased_entries : false,
     has_changelog: extracted.changelog !== null,
+    changelog_issues,
     fan_in: 0,
     fan_out: 0,
     deps: sanitizedDeps,
+    dep_validation_issues,
     breaking_changes: parsedCl ? parsedCl.breaking_changes : {},
     validation_status: 'ok',
     drift_flags: [],
@@ -195,22 +215,52 @@ export function buildSanitizedEntitySummary(workspaceRoot, entity, extracted, al
   };
 }
 
+function findCyclicNodes(adjacency) {
+  const WHITE = 0;
+  const GRAY = 1;
+  const BLACK = 2;
+  const color = new Map();
+  const stack = [];
+  const inCycle = new Set();
+
+  for (const n of adjacency.keys()) color.set(n, WHITE);
+
+  function dfs(u) {
+    color.set(u, GRAY);
+    stack.push(u);
+    for (const v of adjacency.get(u) || []) {
+      const c = color.get(v) ?? WHITE;
+      if (c === GRAY) {
+        const idx = stack.indexOf(v);
+        for (const node of stack.slice(idx)) inCycle.add(node);
+      } else if (c === WHITE) {
+        dfs(v);
+      }
+    }
+    stack.pop();
+    color.set(u, BLACK);
+  }
+
+  for (const n of adjacency.keys()) {
+    if ((color.get(n) ?? WHITE) === WHITE) dfs(n);
+  }
+  return inCycle;
+}
+
 /**
- * 重算全量 fan_in / fan_out、target_id 与架构漂移标记。
+ * 重算全量 fan_in / fan_out、target_id、架构漂移标记与真实 validation_status（ok / warn / fail）。
  */
 export function recomputeSummaryMetrics(workspaceRoot, registry, summary) {
   const repos = registry.repos || [];
   const entityMap = summary.entities || {};
   const repoIds = new Set(repos.map((r) => r.id));
 
-  // 清理已从 registry 移除的孤立摘要条目
   for (const key of Object.keys(entityMap)) {
     if (!repoIds.has(key)) {
       delete entityMap[key];
     }
   }
 
-  // 刷新元信息字段（group/light/archived/transitional/one_liner）及 target_id
   for (const repo of repos) {
     const entry = entityMap[repo.id];
     if (!entry) continue;
@@ -243,27 +293,31 @@ export function recomputeSummaryMetrics(workspaceRoot, registry, summary) {
     }
   }
 
-  // 计算活跃作用域内依赖扇入/扇出
   const actualEdges = new Set();
+  const adjacency = new Map();
   for (const repo of repos) {
     if (repo.archived) continue;
     const entry = entityMap[repo.id];
-    if (!entry || !Array.isArray(entry.deps)) continue;
-    const seenTargets = new Set();
-    for (const d of entry.deps) {
-      if (d.scope !== '作用域内' || !d.target_id) continue;
-      if (!seenTargets.has(d.target_id)) {
-        seenTargets.add(d.target_id);
-        entry.fan_out++;
-        if (entityMap[d.target_id]) {
-          entityMap[d.target_id].fan_in++;
+    const outs = [];
+    if (entry && Array.isArray(entry.deps)) {
+      const seenTargets = new Set();
+      for (const d of entry.deps) {
+        if (d.scope !== '作用域内' || !d.target_id) continue;
+        if (!seenTargets.has(d.target_id)) {
+          seenTargets.add(d.target_id);
+          outs.push(d.target_id);
+          entry.fan_out++;
+          if (entityMap[d.target_id]) {
+            entityMap[d.target_id].fan_in++;
+          }
+          actualEdges.add(`${repo.id}->${d.target_id}`);
         }
-        actualEdges.add(`${repo.id}->${d.target_id}`);
       }
     }
+    adjacency.set(repo.id, outs);
   }
 
-  // 计算架构漂移标记（供 nav / STATUS.md 展示）
+  // 计算架构漂移标记
   const config = loadConfig(workspaceRoot);
   const archPath = path.join(workspaceRoot, config.architecture_doc || 'docs/ARCHITECTURE.md');
   if (fs.existsSync(archPath)) {
@@ -283,6 +337,61 @@ export function recomputeSummaryMetrics(workspaceRoot, registry, summary) {
         }
       }
     }
+  }
+
+  // 计算各实体真实的 validation_status（ok / warn / fail）
+  const cyclicNodes = findCyclicNodes(adjacency);
+  const archivedSet = new Set(repos.filter((r) => r.archived).map((r) => r.id));
+
+  for (const repo of repos) {
+    const entry = entityMap[repo.id];
+    if (!entry) continue;
+    if (repo.archived) {
+      entry.validation_status = 'ok';
+      continue;
+    }
+
+    let hasErr = false;
+    let hasWarn = false;
+    const mark = (level, neverDowngrade = false) => {
+      if (level === 'error') {
+        if (repo.transitional && !neverDowngrade) hasWarn = true;
+        else hasErr = true;
+      } else if (level === 'warning') {
+        hasWarn = true;
+      }
+    };
+
+    // 1) 定位卡
+    const pFile = profilePath(workspaceRoot, repo.id);
+    if (!fs.existsSync(pFile)) {
+      mark('error');
+    } else {
+      const p = parseProfileCard(fs.readFileSync(pFile, 'utf8'));
+      if (!p.has_one_liner) mark('error');
+      if (p.exceeds_limit) mark('error');
+    }
+
+    // 2) CHANGELOG
+    if (entry.has_changelog === false) mark('error');
+    if (Array.isArray(entry.changelog_issues) && entry.changelog_issues.length > 0) mark('error');
+
+    // 3) 依赖声明格式 / 凭据 / 归档引用
+    for (const iss of entry.dep_validation_issues || []) {
+      mark(iss.level || 'error', Boolean(iss.never_downgrade));
+    }
+    for (const d of entry.deps || []) {
+      if (d.git_url === '[REDACTED_CREDENTIALS]') mark('error', true);
+      if (d.scope === '作用域内' && d.target_id && archivedSet.has(d.target_id)) mark('error');
+    }
+
+    // 4) 循环依赖（永不降级）
+    if (cyclicNodes.has(repo.id)) mark('error', true);
+
+    // 5) 架构漂移（默认告警）
+    if (Array.isArray(entry.drift_flags) && entry.drift_flags.length > 0) mark('warning');
+
+    entry.validation_status = hasErr ? 'fail' : hasWarn ? 'warn' : 'ok';
   }
 
   return summary;
@@ -331,12 +440,13 @@ export function renderStatusMarkdown(workspaceRoot, registry, summary) {
       if (r.light) modeTags.push('轻量');
       if (r.transitional) modeTags.push('过渡');
       const modeStr = modeTags.length > 0 ? modeTags.join(',') : '常规';
-      const driftStr =
-        e && Array.isArray(e.drift_flags) && e.drift_flags.length > 0
-          ? e.drift_flags.join('；')
-          : e?.validation_status === 'fail'
-            ? '校验失败'
-            : '正常';
+      const statusParts = [];
+      if (e?.validation_status === 'fail') statusParts.push('校验失败');
+      else if (e?.validation_status === 'warn') statusParts.push('校验告警');
+      if (e && Array.isArray(e.drift_flags) && e.drift_flags.length > 0) {
+        statusParts.push(...e.drift_flags);
+      }
+      const driftStr = statusParts.length > 0 ? statusParts.join('；') : '正常';
       const oneLiner = (e?.one_liner || '（暂无摘要）').replace(/\|/g, '\\|');
       lines.push(
         `| \`${r.id}\` | ${groupLabel} | \`${r.branch}\` | \`${ver}\` | ${fan} | ${modeStr} | ${driftStr} | ${oneLiner} |`,
@@ -349,22 +459,32 @@ export function renderStatusMarkdown(workspaceRoot, registry, summary) {
 }
 
 /**
- * 按范围刷新指定实体列表，遵守双层状态隔离不变量：
+ * 按范围有界并发刷新指定实体列表，遵守双层状态隔离不变量：
  * 当本机访问某实体返回 no_access/unreachable 时，仅写入 .bulk/.local/state.yaml，
  * 绝不覆写或清空共享 .bulk/summary.yaml 中已有的该实体摘要！
  */
 export async function extractAndUpdateSummary(workspaceRoot, targetEntities, { source = 'local', timeoutMs = 30000 } = {}) {
+  const config = loadConfig(workspaceRoot);
   const registry = loadRegistry(workspaceRoot);
   const summary = loadSummary(workspaceRoot);
   const localState = loadLocalState(workspaceRoot);
-  const results = [];
+  const concurrency = config.sync?.concurrency || 6;
 
-  for (const entity of targetEntities) {
+  const extractedList = await mapWithConcurrency(targetEntities, concurrency, async (entity) => {
     if (entity.archived) {
+      return { entity, skipped: true };
+    }
+    const extracted = await extractEntityTwoFiles(workspaceRoot, entity, { timeoutMs });
+    return { entity, skipped: false, extracted };
+  });
+
+  const results = [];
+  for (const item of extractedList) {
+    const { entity, skipped, extracted } = item;
+    if (skipped) {
       results.push({ id: entity.id, status: 'skipped_archived' });
       continue;
     }
-    const extracted = await extractEntityTwoFiles(workspaceRoot, entity, { timeoutMs });
     if (!extracted.ok) {
       // 关键不变量：无权限/不可达仅记于本机隔离态，绝不覆写共享 summary.yaml 已有摘要！
       localState.entities[entity.id] = {

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { formatPushResultsTable } from '../scripts/bulk.mjs';
 import { loadLocalState, loadSummary, saveSummary } from '../scripts/lib/store.mjs';
+import { pushWorkspace } from '../scripts/lib/sync.mjs';
 import {
   cleanupDir,
   commitToBare,
@@ -210,6 +212,58 @@ describe('双文件脱敏提取、双层隔离与按权限安全批量 pull / pu
       assert.equal(forceRes.code, 0);
       assert.match(forceRes.stdout, /svc-invalid.*pushed/);
       assert.equal(gitExec(['rev-list', '--count', 'main'], rBad).trim(), '2');
+
+      // 4) 验证 refresh 写入真实 validation_status（svc-invalid 定位卡超 5K => summary=fail & STATUS.md 含「校验失败」）
+      assert.equal(runCli(wsDir, ['refresh']).code, 0);
+      const sumAfterRefresh = loadSummary(wsDir);
+      assert.equal(sumAfterRefresh.entities['svc-invalid']?.validation_status, 'fail');
+      assert.equal(sumAfterRefresh.entities['svc-ok']?.validation_status, 'ok');
+      const statusMd = fs.readFileSync(path.join(wsDir, '.bulk', 'STATUS.md'), 'utf8');
+      assert.match(statusMd, /`svc-invalid`.*校验失败/);
+
+      // 5) 验证非法 --timeout 校验拦截
+      assert.equal(runCli(wsDir, ['pull', '--timeout', '0']).code, 1);
+      assert.equal(runCli(wsDir, ['pull', '--timeout', 'abc']).code, 1);
+    } finally {
+      cleanupDir(sandbox);
+    }
+  });
+
+  it('交互式 push 确认流（confirmFn 返回 true）仅打印一次预检并输出推送结果表', async () => {
+    const sandbox = createTestSandbox('push-interactive');
+    try {
+      const r1 = createBareRepo(sandbox, 'svc-int', { 'CHANGELOG.md': makeChangelogMd() });
+      const { wsDir } = createWorkspace(sandbox);
+      assert.equal(runCli(wsDir, ['add', r1]).code, 0);
+      assert.equal(runCli(wsDir, ['pull']).code, 0);
+      writeValidProfile(wsDir, 'svc-int', '交互推送测试服务');
+
+      const repoDir = path.join(wsDir, 'svc-int');
+      fs.writeFileSync(path.join(repoDir, 'a.txt'), 'hello\n');
+      gitExec(['add', '-A'], repoDir);
+      gitExec(['commit', '-m', 'interactive push commit'], repoDir);
+
+      let precheckPrintCount = 0;
+      const res = await pushWorkspace(wsDir, {
+        yes: false,
+        isTTY: true,
+        onPrecheckPrint: () => {
+          precheckPrintCount++;
+        },
+        confirmFn: async () => true,
+      });
+
+      assert.equal(res.ok, true);
+      assert.equal(res.dryRunNonInteractive, false);
+      assert.equal(res.cancelled, false);
+      assert.equal(res.precheckPrinted, true);
+      assert.equal(precheckPrintCount, 1);
+      assert.equal(res.results.length, 1);
+      assert.equal(res.results[0].action, 'pushed');
+
+      const table = formatPushResultsTable(res.results);
+      assert.match(table, /\| svc-int \| 通过 \| pushed \|/);
+      assert.equal(gitExec(['rev-list', '--count', 'main'], r1).trim(), '2');
     } finally {
       cleanupDir(sandbox);
     }

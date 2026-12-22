@@ -32,17 +32,17 @@ node .bulk/scripts/bulk.mjs group list
 node .bulk/scripts/bulk.mjs group move <实体ID> <目标组路径|/>
 
 # 精准纳管与生命周期（绝不做全盘目录扫描）
-node .bulk/scripts/bulk.mjs add <git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light] [--transitional] [--no-cascade]
+node .bulk/scripts/bulk.mjs add <git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light] [--transitional] [--no-cascade] [--source <local|ci>] [--timeout <秒>]
 node .bulk/scripts/bulk.mjs remove <实体ID>
 node .bulk/scripts/bulk.mjs archive <实体ID>
 node .bulk/scripts/bulk.mjs unarchive <实体ID>
 
 # 按权限安全批量同步与刷新
-node .bulk/scripts/bulk.mjs pull [--group <组>] [--entity <ID>] [--materialize] [--timeout <秒>]
+node .bulk/scripts/bulk.mjs pull [--group <组>] [--entity <ID>] [--materialize] [--timeout <秒>] [--source <local|ci>]
 node .bulk/scripts/bulk.mjs push [--group <组>] [--entity <ID>] [--yes] [--force-invalid] [--timeout <秒>]
-node .bulk/scripts/bulk.mjs refresh [--group <组>] [--source <local|ci>] [--quiet]
+node .bulk/scripts/bulk.mjs refresh [--group <组>] [--source <local|ci>] [--quiet] [--timeout <秒>]
 
-# 纯程序化校验、门控、触发器与草稿导出
+# 纯程序化校验、门控、触发器与草稿导出（子仓 CI 可传 --workspace <路径>）
 node .bulk/scripts/bulk.mjs validate [--group <组>] [--entity <ID>] [--strict]
 node .bulk/scripts/bulk.mjs validate --check-merge <目录|实体ID> [--base <ref>]
 node .bulk/scripts/bulk.mjs validate --check-release <目录|实体ID>

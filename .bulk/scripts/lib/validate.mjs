@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  getLocalRepoInfo,
   isPathIgnoredByGit,
   normalizeGitUrl,
+  readTwoFilesFromGitRef,
   runGit,
 } from './git.mjs';
 import {
@@ -127,12 +129,14 @@ export async function validateWorkspace(workspaceRoot, opts = {}) {
       }
     }
 
-    // 2. 本地已物化仓校验（.gitignore 误忽略 + 依赖详情 + 构建清单漂移 + CHANGELOG）
+    // 2. 本地已物化仓 vs 空壳/轻量实体校验
     const materialized = isEntityMaterialized(workspaceRoot, repo);
     const sumEntry = summary.entities[repo.id];
 
     if (materialized) {
       const dir = entityAbsDir(workspaceRoot, repo);
+      const localInfo = await getLocalRepoInfo(dir);
+      const onTargetBranch = localInfo.branch === repo.branch;
 
       // .gitignore 误忽略依赖声明目录检测
       const ignoredDeps = await isPathIgnoredByGit(dir, 'engineering-context/dependencies/sample.md');
@@ -146,9 +150,34 @@ export async function validateWorkspace(workspaceRoot, opts = {}) {
         );
       }
 
-      // 读取顶层 dependencies/*.md 并校验
-      const parsedDeps = readEntityLocalDeps(dir);
-      const manifests = parseBuildManifests(dir);
+      let parsedDeps = [];
+      let clRaw = null;
+
+      if (onTargetBranch) {
+        parsedDeps = readEntityLocalDeps(dir);
+        const clPath = path.join(dir, 'CHANGELOG.md');
+        if (fs.existsSync(clPath)) clRaw = fs.readFileSync(clPath, 'utf8');
+      } else {
+        // 非目标分支：从目标分支 Git ref 读取双文件，避免误读临时开发分支
+        addIssue(
+          repo.id,
+          'warning',
+          'non-target-branch',
+          `当前签出分支为 ${localInfo.branch}（目标分支 ${repo.branch}），已从目标分支 ref 读取契约双文件并跳过工作区构建清单比对`,
+        );
+        const refCandidates = [repo.branch, `origin/${repo.branch}`];
+        for (const ref of refCandidates) {
+          const check = await runGit(['rev-parse', '--verify', ref], { cwd: dir });
+          if (check.ok) {
+            const refData = await readTwoFilesFromGitRef(dir, ref);
+            parsedDeps = refData.dependencies.map((f) => parseDependencyFile(f.content, f.fileName));
+            clRaw = refData.changelog;
+            break;
+          }
+        }
+      }
+
+      const manifests = onTargetBranch ? parseBuildManifests(dir) : new Map();
 
       for (const dep of parsedDeps) {
         if (dep.has_credentials) {
@@ -161,15 +190,15 @@ export async function validateWorkspace(workspaceRoot, opts = {}) {
           );
         }
         for (const errMsg of dep.errors) {
-          if (errMsg.includes('凭据')) continue; // 已按 neverDowngrade 单独记录
+          if (errMsg.includes('凭据')) continue;
           addIssue(repo.id, 'error', 'dep-format', errMsg);
         }
         for (const warnMsg of dep.warnings) {
           addIssue(repo.id, 'warning', 'dep-format', warnMsg);
         }
 
-        // 本地构建清单版本漂移提醒（仅本地完整源码生效）
-        if (dep.locked_version && dep.locked_version !== '未发布') {
+        // 本地构建清单版本漂移提醒（仅本地目标分支完整源码生效）
+        if (onTargetBranch && dep.locked_version && dep.locked_version !== '未发布') {
           const cleanLocked = dep.locked_version.replace(/^[vV](?=\d)/, '');
           const m = manifests.get(dep.upstream_name);
           if (m && m.version !== cleanLocked) {
@@ -183,12 +212,10 @@ export async function validateWorkspace(workspaceRoot, opts = {}) {
         }
       }
 
-      // CHANGELOG 检查
-      const clPath = path.join(dir, 'CHANGELOG.md');
-      if (!fs.existsSync(clPath)) {
+      if (clRaw === null) {
         addIssue(repo.id, 'error', 'changelog-missing', `缺少仓库根 CHANGELOG.md`);
       } else {
-        const cl = parseChangelog(fs.readFileSync(clPath, 'utf8'));
+        const cl = parseChangelog(clRaw);
         if (!cl.unreleased) {
           addIssue(repo.id, 'error', 'changelog-unreleased', `CHANGELOG.md 缺少顶部「## 未发布」节`);
         } else if (cl.unreleased.unknown_subsections.length > 0) {
@@ -201,12 +228,20 @@ export async function validateWorkspace(workspaceRoot, opts = {}) {
         }
       }
     } else if (sumEntry) {
-      // 未物化/轻量空壳：仅检查摘要态（自动跳过本地构建清单与 .gitignore 检查）
+      // 未物化/轻量空壳：复用共享脱敏摘要中的契约校验问题（跳过本地构建清单与 .gitignore）
       if (!sumEntry.has_changelog) {
         addIssue(repo.id, 'error', 'changelog-missing', `远端提取未发现仓库根 CHANGELOG.md`);
       }
+      for (const clMsg of sumEntry.changelog_issues || []) {
+        addIssue(repo.id, 'error', 'changelog-format', clMsg);
+      }
+      for (const iss of sumEntry.dep_validation_issues || []) {
+        addIssue(repo.id, iss.level || 'error', iss.rule || 'dep-format', iss.message, {
+          neverDowngrade: Boolean(iss.never_downgrade),
+        });
+      }
       for (const d of sumEntry.deps || []) {
-        if (d.git_url === '[REDACTED_CREDENTIALS]') {
+        if (d.git_url === '[REDACTED_CREDENTIALS]' && !(sumEntry.dep_validation_issues || []).some((x) => x.rule === 'dep-credentials')) {
           addIssue(repo.id, 'error', 'dep-credentials', `依赖 ${d.upstream_name} 仓库地址含明文凭据`, {
             neverDowngrade: true,
           });
@@ -318,7 +353,6 @@ export async function validateWorkspace(workspaceRoot, opts = {}) {
     }
   }
 
-  // 汇总每实体校验状态（供 push 预检表消费）
   const perEntityStatus = {};
   for (const repo of targets) {
     if ((perEntityErrors.get(repo.id) || 0) > 0) perEntityStatus[repo.id] = '失败';
@@ -391,10 +425,41 @@ function resolveTargetRepoDir(workspaceRoot, targetArg) {
   return asPath;
 }
 
+function collectSectionEntries(section) {
+  if (!section || !section.subsections) return [];
+  const all = [];
+  for (const [sub, items] of Object.entries(section.subsections)) {
+    for (const text of items || []) {
+      all.push(`${sub}::${text}`);
+    }
+  }
+  return all;
+}
+
+function countAddedEntries(baseList, curList) {
+  const counts = new Map();
+  for (const item of baseList) {
+    counts.set(item, (counts.get(item) || 0) + 1);
+  }
+  let added = 0;
+  for (const item of curList) {
+    const left = counts.get(item) || 0;
+    if (left > 0) {
+      counts.set(item, left - 1);
+    } else {
+      added++;
+    }
+  }
+  return added;
+}
+
 /**
  * 合入前程序化护栏（FR-016）：
- * - 校验本次变更在 ## 未发布 下新增至少 1 条且不兼容条目含接口名与旧/新/迁移
- * - 兼容 merge-gate="pr" 已备好发版件或发版提交（将 ## 未发布 结算移入新版本节，允许顶部 ## 未发布 为空）
+ * 结构化比对 base 版本与当前 CHANGELOG.md：
+ * - 必须满足二选一：
+ *   (A) 「## 未发布」相较基线真正新增了至少 1 条记录，且其「不兼容」条目均含接口名与旧/新/迁移；
+ *   (B) 相较基线新增了一个发版节（merge-gate="pr" 备好发版件或发版提交），新版本节合规且至少含 1 条记录（此时允许顶部「## 未发布」为空）。
+ * - 仅修改历史已发版节、或未改 CHANGELOG.md（即使 ## 未发布 已有旧提交条目）均严格阻断！
  */
 export async function checkMergeGate(workspaceRoot, targetArg, opts = {}) {
   const repoDir = resolveTargetRepoDir(workspaceRoot, targetArg);
@@ -407,65 +472,52 @@ export async function checkMergeGate(workspaceRoot, targetArg, opts = {}) {
   }
 
   const raw = fs.readFileSync(clPath, 'utf8');
-  const cl = parseChangelog(raw);
+  const curCl = parseChangelog(raw);
 
-  if (!cl.unreleased) {
+  if (!curCl.unreleased) {
     errors.push('CHANGELOG.md 缺少顶部「## 未发布」节');
     return { ok: false, errors, warnings };
   }
-  if (cl.unreleased.unknown_subsections.length > 0) {
-    errors.push(`「## 未发布」含非法小节：${cl.unreleased.unknown_subsections.join(', ')}`);
+  if (curCl.unreleased.unknown_subsections.length > 0) {
+    errors.push(`「## 未发布」含非法小节：${curCl.unreleased.unknown_subsections.join(', ')}`);
   }
 
   const agentsPath = path.join(repoDir, 'AGENTS.md');
   const mergeGateMode = fs.existsSync(agentsPath) ? parseAgentsMergeGate(fs.readFileSync(agentsPath, 'utf8')) : null;
 
-  // 检测 diff（区分普通合入 vs 发版提交 / merge-gate="pr" 备好发版件）
-  let diffText = '';
-  let hasGitDiff = false;
+  // 解析基线 ref 并结构化加载 base CHANGELOG.md
+  let baseRef = null;
+  let baseCl = null;
   if (fs.existsSync(path.join(repoDir, '.git'))) {
     if (opts.base) {
-      const d = await runGit(['diff', '-U0', `${opts.base}`, '--', 'CHANGELOG.md'], { cwd: repoDir });
-      if (d.ok) {
-        diffText = d.stdout;
-        hasGitDiff = true;
-      }
+      baseRef = opts.base;
     } else {
-      // 优先检查工作区未提交/暂存 diff，若无则检查最近一次提交 HEAD~1..HEAD
-      const wd = await runGit(['diff', '-U0', 'HEAD', '--', 'CHANGELOG.md'], { cwd: repoDir });
-      if (wd.ok && wd.stdout.trim()) {
-        diffText = wd.stdout;
-        hasGitDiff = true;
+      // 若工作区/暂存区对 CHANGELOG.md 有未提交改动，基线取 HEAD；
+      // 否则（工作区干净，或改了代码未改 CHANGELOG.md），基线取 HEAD~1 以检测本次提交是否写了 CHANGELOG！
+      const wdDiff = await runGit(['diff', '--name-only', 'HEAD', '--', 'CHANGELOG.md'], { cwd: repoDir });
+      if (wdDiff.ok && wdDiff.stdout.trim()) {
+        baseRef = 'HEAD';
       } else {
-        const last = await runGit(['diff', '-U0', 'HEAD~1', 'HEAD', '--', 'CHANGELOG.md'], { cwd: repoDir });
-        if (last.ok && last.stdout.trim()) {
-          diffText = last.stdout;
-          hasGitDiff = true;
+        const hasParent = await runGit(['rev-parse', '--verify', 'HEAD~1'], { cwd: repoDir });
+        if (hasParent.ok) {
+          baseRef = 'HEAD~1';
         }
       }
     }
+
+    if (baseRef) {
+      const baseShow = await runGit(['show', `${baseRef}:CHANGELOG.md`], { cwd: repoDir });
+      baseCl = baseShow.ok ? parseChangelog(baseShow.stdout) : parseChangelog('');
+    }
   }
 
-  const addedLines = diffText
-    .split('\n')
-    .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
-    .map((l) => l.slice(1));
+  if (baseCl) {
+    const baseReleaseHeadings = new Set(baseCl.released.map((r) => r.heading));
+    const newlyAddedReleases = curCl.released.filter((r) => !baseReleaseHeadings.has(r.heading));
 
-  // 判断是否为发版提交（diff 中新增了 ## <ver> — YYYY-MM-DD 标题）
-  const addedReleaseHeadings = addedLines
-    .map((l) => l.match(/^##\s+(.+?)\s*$/))
-    .filter((m) => m && m[1].trim() !== '未发布')
-    .map((m) => m[1].trim());
-
-  const isReleaseCommit =
-    addedReleaseHeadings.length > 0 ||
-    (mergeGateMode === 'pr' && cl.unreleased.items_count === 0 && cl.released.length > 0 && !hasGitDiff);
-
-  if (isReleaseCommit) {
-    const topRelease = cl.released[0];
-    if (!topRelease) {
-      errors.push('检测到发版件模式，但未解析到新版本节');
-    } else {
+    // 路径 B：相较基线新增了发版节（merge-gate="pr" 备好发版件或发版提交）
+    if (newlyAddedReleases.length > 0) {
+      const topRelease = newlyAddedReleases[0];
       if (!topRelease.valid_heading) {
         errors.push(`新版本节标题不合规（须为严格 SemVer + YYYY-MM-DD）：## ${topRelease.heading}`);
       }
@@ -480,32 +532,64 @@ export async function checkMergeGate(workspaceRoot, targetArg, opts = {}) {
           errors.push(`新版本节「不兼容」条目缺少必填三项（接口名 / 旧：/ 新：/ 迁移：）：${b.summary}`);
         }
       }
+      return {
+        ok: errors.length === 0,
+        mode: 'release-commit',
+        checkedSection: topRelease.heading,
+        errors,
+        warnings,
+      };
+    }
+
+    // 路径 A：常规合入 —— 严格校验 ## 未发布 相较基线新增了至少 1 条条目（编辑历史版本节不计！）
+    const baseUnreleasedItems = collectSectionEntries(baseCl.unreleased);
+    const curUnreleasedItems = collectSectionEntries(curCl.unreleased);
+    const addedInUnreleased = countAddedEntries(baseUnreleasedItems, curUnreleasedItems);
+
+    if (addedInUnreleased === 0) {
+      errors.push(
+        `本次变更相较基线（${baseRef}）未在 CHANGELOG.md 的「## 未发布」下新增至少 1 条记录（仅修改历史版本节或保留旧条目不通过）`,
+      );
+    }
+    for (const b of curCl.unreleased.breaking_items) {
+      if (!b.valid_breaking) {
+        errors.push(`「## 未发布 / 不兼容」条目缺少必填三项（接口名 / 旧：/ 新：/ 迁移：）：${b.summary}`);
+      }
     }
     return {
       ok: errors.length === 0,
-      mode: 'release-commit',
-      checkedSection: cl.released[0]?.heading || null,
+      mode: 'unreleased',
+      checkedSection: '未发布',
       errors,
       warnings,
     };
   }
 
-  // 普通合入模式：核对 ## 未发布 至少新增/存在 1 条，且不兼容条目合规
-  if (hasGitDiff) {
-    const addedBullets = addedLines.filter((l) => /^\s*[-*]\s+\S/.test(l));
-    if (addedBullets.length === 0) {
-      errors.push('本次变更未在 CHANGELOG.md 的「## 未发布」下新增至少 1 条记录');
+  // 无 Git 基线（首次提交或非 Git 目录）回退检查当前文件内容
+  if (mergeGateMode === 'pr' && curCl.unreleased.items_count === 0 && curCl.released.length > 0) {
+    const topRelease = curCl.released[0];
+    if (!topRelease.valid_heading) {
+      errors.push(`新版本节标题不合规（须为严格 SemVer + YYYY-MM-DD）：## ${topRelease.heading}`);
     }
+    if (topRelease.items_count === 0) {
+      errors.push(`新版本节 ## ${topRelease.heading} 至少须含 1 条变更记录`);
+    }
+    for (const b of topRelease.breaking_items) {
+      if (!b.valid_breaking) {
+        errors.push(`新版本节「不兼容」条目缺少必填三项（接口名 / 旧：/ 新：/ 迁移：）：${b.summary}`);
+      }
+    }
+    return { ok: errors.length === 0, mode: 'release-commit', checkedSection: topRelease.heading, errors, warnings };
   }
-  if (cl.unreleased.items_count === 0) {
+
+  if (curCl.unreleased.items_count === 0) {
     errors.push('CHANGELOG.md 的「## 未发布」下至少须包含 1 条记录');
   }
-  for (const b of cl.unreleased.breaking_items) {
+  for (const b of curCl.unreleased.breaking_items) {
     if (!b.valid_breaking) {
       errors.push(`「## 未发布 / 不兼容」条目缺少必填三项（接口名 / 旧：/ 新：/ 迁移：）：${b.summary}`);
     }
   }
-
   return {
     ok: errors.length === 0,
     mode: 'unreleased',
@@ -577,6 +661,18 @@ export function checkUpgradeGate(workspaceRoot, downstreamArg, upstreamArg, opts
   const errors = [];
   const infos = [];
 
+  // 校验显式传入的 --target 参数格式（仅允许「未发布」或合法 SemVer）
+  if (opts.target !== undefined && opts.target !== null && opts.target !== '' && opts.target !== '未发布') {
+    if (!parseSemver(opts.target, { allowPrefixV: true })) {
+      return {
+        ok: false,
+        errors: [`目标版本号不合法（须为严格 SemVer 或「未发布」）：${opts.target}`],
+        warnings,
+        infos,
+      };
+    }
+  }
+
   const registry = workspaceRoot ? loadRegistry(workspaceRoot) : null;
   const summary = workspaceRoot ? loadSummary(workspaceRoot) : null;
 
@@ -603,7 +699,6 @@ export function checkUpgradeGate(workspaceRoot, downstreamArg, upstreamArg, opts
     };
   }
 
-  // 若本地存在构建清单，顺带检查构建清单与声明锁定版本的漂移
   const manifests = parseBuildManifests(downstreamDir);
   const manifestHit = manifests.get(dep.upstream_name);
   if (manifestHit && dep.locked_version && dep.locked_version !== '未发布') {
@@ -637,7 +732,6 @@ export function checkUpgradeGate(workspaceRoot, downstreamArg, upstreamArg, opts
     sourceKind = 'bulk_summary';
   }
 
-  // 独立单仓或无 repo_bulk / 无上游摘要时优雅降级（退出码 0，留痕提示人工核对）
   if (!breakingByVersion) {
     warnings.push(
       `[优雅降级] 未探测到 repo_bulk 工作区或上游 "${upstreamArg}" 的 CHANGELOG/共享摘要，请人工核对上游发版说明后再继续升级。`,
@@ -659,9 +753,18 @@ export function checkUpgradeGate(workspaceRoot, downstreamArg, upstreamArg, opts
   const lockedVer = dep.locked_version || '未发布';
   const targetVer = opts.target || upstreamCurrentVer || '未发布';
   const isPreviewUnreleased = targetVer === '未发布';
+
+  if (!isPreviewUnreleased && !parseSemver(targetVer, { allowPrefixV: true })) {
+    return {
+      ok: false,
+      errors: [`目标版本号不合法（须为严格 SemVer 或「未发布」）：${targetVer}`],
+      warnings,
+      infos,
+    };
+  }
+
   const effectiveRange = dep.allowed_range || defaultRangeFor(lockedVer);
 
-  // 未升级零骚扰
   if (!isPreviewUnreleased && lockedVer !== '未发布') {
     const cmp = compareSemver(targetVer, lockedVer, { allowPrefixV: true });
     if (cmp === 0) {
@@ -702,7 +805,6 @@ export function checkUpgradeGate(workspaceRoot, downstreamArg, upstreamArg, opts
     warnings.push(`[首次锁定提醒] 当前声明版本为「未发布」，首次锁定至 ${targetVer}，请逐项确认兼容性。`);
   }
 
-  // 抽取 (lockedVer, targetVer] 区间全部不兼容条目
   const intervalBreaking = [];
   const versionKeys = Object.keys(breakingByVersion || {});
   for (const vk of versionKeys) {
@@ -779,20 +881,17 @@ export function checkUpgradeGate(workspaceRoot, downstreamArg, upstreamArg, opts
       );
     }
   } else if (intervalBreaking.length > 0) {
-    // 允许范围内含不兼容（如合法大版本升级已放宽范围）仅输出迁移清单告警、不阻断 CI（exit 0）
     warnings.push(
       `[范围内不兼容提醒] 目标版本 ${targetVer} 在允许范围（${effectiveRange}）内，但区间含 ${intervalBreaking.length} 条不兼容变更（命中 ${matched.length} 条），请按迁移步骤核对调用点（不阻断 CI）。`,
     );
   }
 
-  // 精确交集为空但区间存在不兼容变更 => 触发兜底人工核对提醒
   if (intervalBreaking.length > 0 && matched.length === 0) {
     warnings.push(
       `[兜底人工核对] 区间包含 ${intervalBreaking.length} 条不兼容变更，但与下游「用到的部分」按接口名精确交集为空（可能存在接口名写法不一致），请人工逐条核对以下不兼容项。`,
     );
   }
 
-  // Step 5: 升级收尾提示
   infos.push(
     `[升级收尾] 确认完成后请更新 engineering-context/dependencies/${dep.file_name} 的「上游与当前版本」与「确认时间」。`,
   );

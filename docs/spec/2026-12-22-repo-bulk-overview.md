@@ -197,7 +197,7 @@ sequenceDiagram
 |---|---|---|---|
 | 一句话结论 / 目标与非目标 | Overview §3、§7、§8 | 镀金引入 AI 或启动器 → 规范轴与忠实轴把关 | 已覆盖 |
 | 详细业务行为 §1 信息归属契约 | Overview §9 + 两份 eng-spec | 定位卡超 5K、误提取子目录事实卡、共享摘要泄漏调用点 → 程序化校验 + 单测覆盖 | 已覆盖 |
-| 详细业务行为 §2 核心业务行为（6 场景） | `repo_bulk` eng-spec FR-001..FR-024 + `dw-system` eng-spec FR-001..FR-006 | 跨组移动破坏 worktree、非交互 push 误推、空白名单级联 → 均立安全不变量与测试 | 已覆盖 |
+| 详细业务行为 §2 核心业务行为（6 场景） | `repo_bulk` eng-spec FR-001..FR-022 + `dw-system` eng-spec FR-001..FR-006 | 跨组移动破坏 worktree、非交互 push 误推、空白名单级联 → 均立安全不变量与测试 | 已覆盖 |
 | 核心规则 / 特殊场景与冲突 / 验收标准 | 两份 eng-spec §1.1 FR 与 §11 AC 全量映射 | 边缘场景遗漏（`0.x`、`merge-gate="pr"` 发版件、允许范围内升级不阻断 CI）→ 逐条编入 FR/AC | 已覆盖 |
 
 ## 15. 开放问题
@@ -206,7 +206,7 @@ sequenceDiagram
 
 ## 16. 引用
 
-- `/Users/weidwonder/projects/repo_bulk/docs/spec/2026-12-22-repo-bulk-PRD.md`
+- `./2026-12-22-repo-bulk-PRD.md`
 - `[cite: cards/dw-system/安装主干.md#权威实现与对外接口 @2026-12-20]`
 - `[cite: cards/dw-system/skill文档.md#权威实现与对外接口 @2026-12-20]`
 - `dw-system/install.mjs:153,468-469,905-918`

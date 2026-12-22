@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import path from 'node:path';
 import { queryNav } from './lib/nav.mjs';
 import { findWorkspaceRoot } from './lib/store.mjs';
 import {
@@ -26,12 +27,16 @@ const HELP = `repo_bulk CLI — 纯程序化大系统级多仓库元工作区工
 用法：
   node .bulk/scripts/bulk.mjs <命令> [参数] [选项]
 
+通用选项：
+  --workspace <路径>                                       显式指定 repo_bulk 元工作区根路径（子仓 CI 常用）
+  --timeout <秒>                                           单仓 Git 操作超时时间（正数秒）
+
 命令：
   group create <组路径>                                    创建逻辑仓库组（支持任意深度嵌套）
   group list                                               树形列出全部逻辑组与实体
   group move <实体ID> <目标组路径|/>                        移动实体到指定嵌套组（脏/worktree 阻止）
 
-  add <git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light] [--transitional] [--no-cascade] [--source <local|ci>]
+  add <git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light] [--transitional] [--no-cascade] [--source <local|ci>] [--timeout <秒>]
                                                            精准登记子项目（双文件提取 + 白名单级联）
   remove <实体ID>                                           移除登记与集中定位卡（保留本地源码）
   archive <实体ID> / unarchive <实体ID>                     归档下线 / 重新激活实体
@@ -40,7 +45,8 @@ const HELP = `repo_bulk CLI — 纯程序化大系统级多仓库元工作区工
                                                            按权限安全批量拉取（无权限跳过留空壳）
   push [--group <组>] [--entity <ID>] [--yes] [--force-invalid] [--timeout <秒>]
                                                            两步预检安全批量推送（含本地校验状态列）
-  refresh [--group <组>] [--source <local|ci>] [--quiet]   重建空壳/软链并刷新脱敏摘要与 STATUS.md
+  refresh [--group <组>] [--source <local|ci>] [--quiet] [--timeout <秒>]
+                                                           重建空壳/软链并刷新脱敏摘要与 STATUS.md
 
   validate [--group <组>] [--entity <ID>] [--strict]       全量/按组程序化校验与架构漂移比对
   validate --check-merge <目录|实体ID> [--base <ref>]       上游合入前 CHANGELOG 门控（兼容 PR 发版件）
@@ -98,6 +104,27 @@ function parseArgs(argv) {
   return { positional, flags };
 }
 
+function parseTimeoutOption(raw) {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    console.error(`错误：--timeout 必须为正数（秒），当前值：${raw}`);
+    process.exit(1);
+  }
+  return n;
+}
+
+export function formatPushResultsTable(results) {
+  const lines = [
+    '| 实体 | 校验状态 | 推送结果 | 说明 |',
+    '|---|---|---|---|',
+  ];
+  for (const r of results) {
+    lines.push(`| ${r.id} | ${r.validationStatus} | ${r.action} | ${r.reason} |`);
+  }
+  return lines.join('\n');
+}
+
 function printPushPrecheck(precheck) {
   console.log('\n待推预检清单：');
   console.log('| 实体 | 目标分支 | 待推提交 | 本地校验状态 | 计划动作/跳过原因 |');
@@ -118,9 +145,9 @@ async function main() {
     process.exit(0);
   }
 
-  const workspaceRoot = flags.workspace ? flags.workspace : findWorkspaceRoot(process.cwd());
+  const timeoutSec = parseTimeoutOption(flags.timeout);
+  const workspaceRoot = flags.workspace ? path.resolve(String(flags.workspace)) : findWorkspaceRoot(process.cwd());
 
-  // 某些单仓触发命令（--check-merge / --check-release / --check-upgrade / --upstream-impact）允许无 repo_bulk 优雅降级或单仓运行
   const allowWithoutWorkspace =
     cmd === 'validate' &&
     Boolean(flags['check-merge'] || flags['check-release'] || flags['check-upgrade'] || flags['upstream-impact']);
@@ -169,7 +196,7 @@ async function main() {
         transitional: Boolean(flags.transitional),
         noCascade: Boolean(flags['no-cascade']),
         source: flags.source || 'local',
-        timeout: flags.timeout ? Number(flags.timeout) : undefined,
+        timeout: timeoutSec,
       });
       for (const w of res.warnings || []) console.warn(w);
       if (!res.ok) {
@@ -208,7 +235,7 @@ async function main() {
       const res = await refreshWorkspace(workspaceRoot, {
         group: flags.group,
         source: flags.source || 'local',
-        timeout: flags.timeout ? Number(flags.timeout) : undefined,
+        timeout: timeoutSec,
       });
       if (!flags.quiet) {
         if (res.metaNotice) console.warn(res.metaNotice);
@@ -223,7 +250,7 @@ async function main() {
         entityId: flags.entity,
         materialize: Boolean(flags.materialize),
         source: flags.source || 'local',
-        timeout: flags.timeout ? Number(flags.timeout) : undefined,
+        timeout: timeoutSec,
       });
       if (res.metaNotice) console.warn(res.metaNotice);
       console.log(`上次刷新时间：${res.refreshed_at}（来源：${res.refresh_source}）`);
@@ -241,20 +268,17 @@ async function main() {
         entityId: flags.entity,
         yes: Boolean(flags.yes),
         forceInvalid: Boolean(flags['force-invalid']),
-        timeout: flags.timeout ? Number(flags.timeout) : undefined,
+        timeout: timeoutSec,
         onPrecheckPrint: printPushPrecheck,
       });
-      if (res.dryRunNonInteractive || res.cancelled || !flags.yes) {
-        if (!res.cancelled) printPushPrecheck(res.precheck);
+      if (!res.precheckPrinted) {
+        printPushPrecheck(res.precheck);
+      }
+      if (res.dryRunNonInteractive || res.cancelled || res.results.length === 0) {
         if (res.notice) console.log(res.notice);
         return;
       }
-      printPushPrecheck(res.precheck);
-      console.log('| 实体 | 校验状态 | 推送结果 | 说明 |');
-      console.log('|---|---|---|---|');
-      for (const r of res.results) {
-        console.log(`| ${r.id} | ${r.validationStatus} | ${r.action} | ${r.reason} |`);
-      }
+      console.log(formatPushResultsTable(res.results));
       return;
     }
 
@@ -329,7 +353,6 @@ async function main() {
         process.exit(0);
       }
 
-      // 默认集群/组/实体校验
       const res = await validateWorkspace(workspaceRoot, {
         group: flags.group,
         entityId: flags.entity,
@@ -367,7 +390,11 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(`执行异常：${err?.stack || err}`);
-  process.exit(1);
-});
+// 仅作为主脚本执行时运行 main，支持单测直接导入纯格式化函数
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error(`执行异常：${err?.stack || err}`);
+    process.exit(1);
+  });
+}

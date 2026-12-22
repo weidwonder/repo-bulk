@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
+  assertSafeGitArg,
   hasCredentialsInUrl,
   normalizeGitUrl,
   sanitizeBranchForId,
 } from '../scripts/lib/git.mjs';
+import { matchesCascadeAllowlist } from '../scripts/lib/sync.mjs';
 import {
   parseAgentsMergeGate,
   parseBuildManifests,
@@ -34,11 +36,28 @@ describe('URL 凭据拦截、标准化与分支规范化', () => {
     assert.equal(hasCredentialsInUrl('ssh://git:secret@github.com/org/repo.git'), true);
     assert.equal(hasCredentialsInUrl('git:pass@github.com:org/repo.git'), true);
     assert.equal(hasCredentialsInUrl('https://github.com/org/repo.git?token=abc'), true);
+    assert.equal(hasCredentialsInUrl('https://tok@bad host/org/repo.git'), true);
 
     assert.equal(hasCredentialsInUrl('https://github.com/org/repo.git'), false);
     assert.equal(hasCredentialsInUrl('git@github.com:org/repo.git'), false);
     assert.equal(hasCredentialsInUrl('ssh://git@codeup.aliyun.com/org/repo.git'), false);
     assert.equal(hasCredentialsInUrl('/Users/dev/repos/a.git'), false);
+  });
+
+  it('assertSafeGitArg 拦截以 "-" 开头的选项注入与控制字符', () => {
+    assert.throws(() => assertSafeGitArg('--upload-pack=touch /tmp/pwn', '仓库地址'), /选项注入/);
+    assert.throws(() => assertSafeGitArg('-evil-branch', '目标分支'), /选项注入/);
+    assert.throws(() => assertSafeGitArg('main\n--evil', '目标分支'), /控制字符/);
+    assert.throws(() => assertSafeGitArg('   ', '仓库地址'), /不能为空/);
+    assert.equal(assertSafeGitArg('https://github.com/org/repo.git', '仓库地址'), 'https://github.com/org/repo.git');
+  });
+
+  it('matchesCascadeAllowlist 拒绝空白名单与裸通配符 "*" / "/*"', () => {
+    assert.equal(matchesCascadeAllowlist('/abs/org/repo.git', 'local:/abs/org/repo', []), false);
+    assert.equal(matchesCascadeAllowlist('/abs/org/repo.git', 'local:/abs/org/repo', ['*']), false);
+    assert.equal(matchesCascadeAllowlist('/abs/org/repo.git', 'local:/abs/org/repo', ['/*']), false);
+    assert.equal(matchesCascadeAllowlist('https://github.com/evil/r.git', 'github.com/evil/r', ['*', '/*']), false);
+    assert.equal(matchesCascadeAllowlist('https://github.com/my-org/r.git', 'github.com/my-org/r', ['github.com/my-org/*']), true);
   });
 
   it('消除 SSH 与 HTTPS 差异并统一分支 ID 字符', () => {

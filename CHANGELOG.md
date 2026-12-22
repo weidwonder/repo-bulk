@@ -25,6 +25,10 @@
 
 ### 修复
 
+- 加固 Git 参数注入防护（`assertSafeGitArg` 与显式 `--` 选项终止符）及 `matchesCascadeAllowlist` 裸通配符拦截。
+- 修复 `validate --check-merge` 结构化比对基线，阻止保留旧 `## 未发布` 条目或仅改历史版本节绕过门控。
+- 修复 `refresh` 写入真实 `validation_status`、交互式 `push` 确认后结果表输出、空白名单先于外网探测 fail-closed 及 `--check-upgrade` 非法 `--target` 校验。
+
 ### 内部
 
 - 新增全场景零外部依赖测试套件（`.bulk/test/*.test.mjs`），所有测试夹具隔离于工作区 `.tmp/` 并在结束时自动清理。
