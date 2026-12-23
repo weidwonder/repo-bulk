@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-22'
+last_confirmed: '2026-12-23'
 authority_refs:
   - 'repo_bulk 全局安装器（install.mjs → ~/.bulk/{app,bin,skills,workspaces.yaml,install-manifest.yaml}）与 Codex / Antigravity / ZCode 自动软链安装规则'
   - 'bulk create / list / unregister 全局项目集注册表与名称唯一性校验规则'

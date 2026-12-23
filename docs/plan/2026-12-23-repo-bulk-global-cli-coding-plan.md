@@ -1,11 +1,13 @@
 ---
-lifecycle: active
+lifecycle: merged
 superseded_by: ''
-archived: ''
+archived: '2026-12-23'
 last_confirmed: '2026-12-23'
 authority_refs:
   - 'repo_bulk 目录布局迁移（cli/、skills/repo-bulk/、ci-templates/、test/、install.mjs）与全局安装架构'
 ---
+
+> **已归档（2026-12-23）｜lifecycle: merged**：本实施计划全部 5 个任务已执行完毕并经五轴代码评审门通过。与现行文档冲突时**以现行为准**，现行口径见 `docs/spec/2026-12-22-repo-bulk-global-cli-eng-spec.md` 与 `docs/REQUIREMENTS.md`。
 
 # repo_bulk 全局命令行、注册表、技能与卸载 Coding Plan
 
