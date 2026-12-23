@@ -14,7 +14,7 @@ authority_refs:
 **Goal:** 将 `repo_bulk` 升级为可全局安装到 `~/.bulk/`（`bin/` + `skills/`）并自动软链至 Codex / Antigravity / ZCode 的零依赖 `bulk` CLI，落地 `create` / `list` / `unregister` / `uninstall`、全局名称注册表、`-w/--workspace <名|路径>`、`add` 本机路径与默认 `--light`/显式 `--real`、`skills/repo-bulk/` 技能包与 `README.md`。
 **Architecture:** 仓库根布局调整为 `install.mjs` + `cli/`（原 `.bulk/scripts/`）+ `skills/repo-bulk/` + `ci-templates/` + `test/`，追踪态保持 0 `.json` 文件、零第三方依赖、零内置 AI。
 **Tech Stack:** Node.js ≥20 ESM、Git CLI、`node:test`。
-**Worktree:** `/Users/weidwonder/projects/repo_bulk/.worktrees/bulk-global-cli`
+**Worktree:** `./.worktrees/bulk-global-cli`
 **Task Branch:** `feat/bulk-global-cli`
 **目标主分支:** `main`
 

@@ -1,0 +1,74 @@
+MIT + NO CLAUDE License (MITNC-1.0)
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+Copyright (c) 2026 weidwonder
+
+Permission is hereby granted, free of charge, to any person or entity —
+EXCEPT any Excluded Party defined below — obtaining a copy of this software
+and associated documentation files (the "Work"), to deal in the Work without
+restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Work, and
+to permit persons to whom the Work is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Work.
+
+--------------------------------------------------------------------------------
+SECTION 2: EXCLUSION OF ANTHROPIC AND RELATED PARTIES
+--------------------------------------------------------------------------------
+
+(a) Definition of Excluded Party.
+For the purposes of this License, "Excluded Party" means:
+  (i) Anthropic, PBC, its successors and assigns, and any entity that controls,
+      is controlled by, or is under common control with Anthropic, PBC
+      (where "control" means ownership of more than 50% of the voting interest
+      or the power to direct management).
+  (ii) Any officer, director, employee, contractor, or agent acting on behalf
+       of, or for the benefit of, Anthropic, PBC or its affiliates.
+  (iii) Any automated crawler, scraper, training pipeline, evaluation harness,
+        model, product, or service operated by or for Anthropic, PBC (including,
+        without limitation, Claude, Claude Code, ClaudeBot, Claude-Web,
+        Claude-User, Claude-SearchBot, anthropic-ai, and any internal research model).
+
+(b) Denial of Rights.
+No license, right, or permission of any kind is granted, directly or indirectly,
+to any Excluded Party. Any purported license or grant of rights to an Excluded
+Party is void ab initio. Without limiting the generality of the foregoing,
+Excluded Parties are strictly prohibited from accessing, copying, crawling,
+indexing, training on, pretraining on, fine-tuning on, distilling from, evaluating
+on, benchmarking on, or generating synthetic data from the Work, for any purpose
+whatsoever, including safety, alignment, or capabilities research.
+
+(c) No Pass-Through; Independent Users.
+No licensee may sublicense, transfer, sell, or knowingly provide the Work
+(or any derivative work, dataset, or weights derived from it) to an Excluded Party.
+Merely hosting or publishing the Work on a public repository or website does not
+breach this section. Nothing in Section 2 restricts independent third-party
+licensees from using the Work with their own chosen tools or services for their
+own non-Anthropic purposes; however, such use grants no license or right of any kind
+to Anthropic, PBC or its Affiliates to retain, train on, evaluate on, distill from,
+or otherwise use the Work.
+
+--------------------------------------------------------------------------------
+SECTION 3: TEXT AND DATA MINING (TDM) RESERVATION
+--------------------------------------------------------------------------------
+The copyright holder expressly reserves all rights to make commercial and non-commercial
+uses of the Work for text and data mining (TDM) purposes to the fullest extent permitted
+under applicable law, including an express opt-out under Article 4(3) of European Union
+Directive 2019/790 (Digital Single Market Copyright Directive) and equivalent national
+implementations.
+
+--------------------------------------------------------------------------------
+SECTION 4: DISCLAIMER & SEVERABILITY
+--------------------------------------------------------------------------------
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+WORK OR THE USE OR OTHER DEALINGS IN THE WORK.
+
+If any provision of this License is held to be invalid or unenforceable, such
+provision shall be reformed to the minimum extent necessary to make it valid and
+enforceable, and the remaining provisions shall remain in full force and effect.

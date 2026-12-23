@@ -3,7 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGit } from './git.mjs';
-import { askYesNo, findWorkspaceRoot, loadRegistry } from './store.mjs';
+import {
+  askYesNo,
+  findWorkspaceRoot,
+  isPathSameOrInside,
+  loadRegistry,
+  normalizeFsPathForCompare,
+  readSymlinkTarget,
+  stripWinLongPathPrefix,
+} from './store.mjs';
 import { parseYaml, stringifyYaml } from './yaml.mjs';
 
 export const BULK_VERSION = '1.0.0';
@@ -203,7 +211,9 @@ export async function createWorkspaceProject(targetArg, opts = {}) {
       error: `全局项目集名称 "${wsName}" 已存在（路径：${dupName.path}），拒绝重复创建；请更换目录名、通过 --name 指定唯一名称，或先执行 bulk unregister ${wsName}。`,
     };
   }
-  const dupPath = globalReg.workspaces.find((w) => path.resolve(w.path) === targetDir);
+  const dupPath = globalReg.workspaces.find(
+    (w) => normalizeFsPathForCompare(w.path) === normalizeFsPathForCompare(targetDir),
+  );
   if (dupPath) {
     return {
       ok: false,
@@ -535,9 +545,9 @@ export function unregisterGlobalWorkspace(name, opts = {}) {
 
 function safeRealpath(p) {
   try {
-    return fs.realpathSync(p);
+    return stripWinLongPathPrefix(fs.realpathSync(p));
   } catch {
-    return path.resolve(p);
+    return stripWinLongPathPrefix(path.resolve(p));
   }
 }
 
@@ -567,15 +577,15 @@ function getHostSkillTargets(userHome) {
 }
 
 function inspectLinkSlot(linkPath, expectedTarget) {
-  const expectedResolved = path.resolve(expectedTarget);
-  const expectedReal = safeRealpath(expectedTarget);
+  const expectedResolved = normalizeFsPathForCompare(expectedTarget);
+  const expectedReal = normalizeFsPathForCompare(safeRealpath(expectedTarget));
   try {
     const st = fs.lstatSync(linkPath);
     if (st.isSymbolicLink()) {
-      const raw = fs.readlinkSync(linkPath);
-      const resolved = path.resolve(path.dirname(linkPath), raw);
-      const real = safeRealpath(resolved);
-      if (resolved === expectedResolved || real === expectedReal) {
+      const resolved = readSymlinkTarget(linkPath);
+      const normResolved = normalizeFsPathForCompare(resolved);
+      const normReal = normalizeFsPathForCompare(safeRealpath(resolved));
+      if (normResolved === expectedResolved || normReal === expectedReal) {
         return { state: 'already_linked', existingTarget: resolved };
       }
       return { state: 'conflict_external_symlink', existingTarget: resolved };
@@ -596,14 +606,13 @@ function isSymlinkInsideDir(linkPath, rootDir) {
   if (!st.isSymbolicLink()) {
     return { exists: true, inside: false, isSymlink: false, target: linkPath };
   }
-  const raw = fs.readlinkSync(linkPath);
-  const resolved = path.resolve(path.dirname(linkPath), raw);
+  const resolved = readSymlinkTarget(linkPath);
   const realResolved = safeRealpath(resolved);
 
-  const roots = new Set([path.resolve(rootDir), safeRealpath(rootDir)]);
+  const roots = [path.resolve(rootDir), safeRealpath(rootDir)];
   let inside = false;
   for (const r of roots) {
-    if (resolved === r || resolved.startsWith(`${r}${path.sep}`) || realResolved === r || realResolved.startsWith(`${r}${path.sep}`)) {
+    if (isPathSameOrInside(resolved, r) || isPathSameOrInside(realResolved, r)) {
       inside = true;
       break;
     }
@@ -684,7 +693,7 @@ import(pathToFileURL(entry).href)
 }
 
 function renderWinCmdWrapper() {
-  return '@echo off\r\nsetlocal\r\nif "%BULK_HOME%"=="" (\r\n  for %%I in ("%~dp0..") do set "BULK_HOME=%%~fI"\r\n)\r\nnode "%~dp0..\\app\\cli\\bulk.mjs" %*\r\n';
+  return '@echo off\r\n(goto) 2>nul & node "%~dp0bulk" %*\r\n';
 }
 
 /**
@@ -768,12 +777,12 @@ export function installGlobalBulk(opts = {}) {
       needsPathSetup = true;
     }
   } else {
-    const rawEntries = String(opts.pathEnv !== undefined ? opts.pathEnv : process.env.PATH || '')
+    const rawEntries = String(opts.pathEnv !== undefined ? opts.pathEnv : process.env.PATH || process.env.Path || '')
       .split(path.delimiter)
       .map((s) => s.trim())
       .filter(Boolean)
-      .map((s) => path.resolve(s));
-    needsPathSetup = !rawEntries.includes(path.resolve(binDir));
+      .map((s) => normalizeFsPathForCompare(s));
+    needsPathSetup = !rawEntries.includes(normalizeFsPathForCompare(binDir));
   }
 
   if (!dryRun) {
@@ -808,14 +817,15 @@ export function installGlobalBulk(opts = {}) {
 
     const prevManifest = loadInstallManifest(bulkHome);
     const mergedBinLinks = [...binLinksToRecord];
-    const seenBinLinks = new Set(mergedBinLinks.map((b) => path.resolve(b.link)));
+    const seenBinLinks = new Set(mergedBinLinks.map((b) => normalizeFsPathForCompare(b.link)));
     for (const prev of prevManifest?.bin_links || []) {
       if (!prev?.link) continue;
       const p = path.resolve(String(prev.link));
-      if (seenBinLinks.has(p)) continue;
+      const key = normalizeFsPathForCompare(p);
+      if (seenBinLinks.has(key)) continue;
       const check = isSymlinkInsideDir(p, bulkHome);
       if (check.exists && check.inside) {
-        seenBinLinks.add(p);
+        seenBinLinks.add(key);
         mergedBinLinks.push({ link: p, target: check.target });
       }
     }
@@ -880,21 +890,22 @@ export async function uninstallGlobalBulk(opts = {}) {
   const realBulkHome = safeRealpath(resolvedBulkHome);
   const resolvedUserHome = path.resolve(userHome);
   const realUserHome = safeRealpath(resolvedUserHome);
-  if (resolvedBulkHome === path.parse(resolvedBulkHome).root || realBulkHome === path.parse(realBulkHome).root) {
+  if (
+    normalizeFsPathForCompare(resolvedBulkHome) === normalizeFsPathForCompare(path.parse(resolvedBulkHome).root) ||
+    normalizeFsPathForCompare(realBulkHome) === normalizeFsPathForCompare(path.parse(realBulkHome).root)
+  ) {
     return { ok: false, error: `安全拒绝：BULK_HOME 不得指向文件系统根目录（${resolvedBulkHome}）` };
   }
-  if (resolvedBulkHome === resolvedUserHome || realBulkHome === realUserHome) {
+  if (
+    normalizeFsPathForCompare(resolvedBulkHome) === normalizeFsPathForCompare(resolvedUserHome) ||
+    normalizeFsPathForCompare(realBulkHome) === normalizeFsPathForCompare(realUserHome)
+  ) {
     return { ok: false, error: `安全拒绝：BULK_HOME 不得指向用户主目录（${resolvedBulkHome}）` };
   }
   for (const w of preservedWorkspaces) {
     const wsPath = path.resolve(w.path);
     const realWsPath = safeRealpath(wsPath);
-    if (
-      wsPath === resolvedBulkHome ||
-      wsPath.startsWith(`${resolvedBulkHome}${path.sep}`) ||
-      realWsPath === realBulkHome ||
-      realWsPath.startsWith(`${realBulkHome}${path.sep}`)
-    ) {
+    if (isPathSameOrInside(wsPath, resolvedBulkHome) || isPathSameOrInside(realWsPath, realBulkHome)) {
       return {
         ok: false,
         error: `安全拒绝：BULK_HOME（${resolvedBulkHome}）与已注册项目集 "${w.name}"（${wsPath}）重合或是其祖先目录，拒绝删除`,
@@ -902,23 +913,31 @@ export async function uninstallGlobalBulk(opts = {}) {
     }
   }
 
-  const candidateLinks = new Set();
+  const candidateLinks = new Map();
+  const addCandidateLink = (rawLink) => {
+    if (!rawLink) return;
+    const resolved = path.resolve(String(rawLink));
+    const key = normalizeFsPathForCompare(resolved);
+    if (!candidateLinks.has(key)) {
+      candidateLinks.set(key, resolved);
+    }
+  };
   if (manifest) {
     for (const s of manifest.skill_links || []) {
-      if (s?.link) candidateLinks.add(path.resolve(String(s.link)));
+      addCandidateLink(s?.link);
     }
     for (const b of manifest.bin_links || []) {
-      if (b?.link) candidateLinks.add(path.resolve(String(b.link)));
+      addCandidateLink(b?.link);
     }
   }
   for (const host of getHostSkillTargets(userHome)) {
-    candidateLinks.add(path.resolve(host.link));
+    addCandidateLink(host.link);
   }
 
   const linksToRemove = [];
   const skippedExternal = [];
 
-  for (const cand of candidateLinks) {
+  for (const cand of candidateLinks.values()) {
     const check = isSymlinkInsideDir(cand, bulkHome);
     if (!check.exists) continue;
     if (check.inside) {
@@ -991,7 +1010,7 @@ export async function uninstallGlobalBulk(opts = {}) {
   }
 
   if (bulkHomeExists) {
-    fs.rmSync(bulkHome, { recursive: true, force: true });
+    fs.rmSync(bulkHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 
   return {
@@ -1034,8 +1053,8 @@ export function formatInstallReport(res) {
   if (res.needsPathSetup) {
     lines.push('PATH 配置指引（若当前 shell 无法直接识别 bulk）：');
     lines.push('  macOS / Linux (zsh/bash): export PATH="$HOME/.bulk/bin:$PATH"');
-    lines.push('  Windows (PowerShell):     $env:Path += ";$HOME\\.bulk\\bin"');
-    lines.push(`  或直接调用：${res.binPosix}`);
+    lines.push('  Windows (PowerShell):     $env:Path += ";$env:USERPROFILE\\.bulk\\bin"');
+    lines.push(`  或直接调用：${process.platform === 'win32' ? res.binWin : res.binPosix}`);
   }
   return lines.join('\n');
 }

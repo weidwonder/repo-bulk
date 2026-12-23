@@ -37,7 +37,7 @@ export function createTestSandbox(prefix) {
 
 export function cleanupDir(dir) {
   if (dir && fs.existsSync(dir)) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 

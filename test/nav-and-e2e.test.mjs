@@ -84,20 +84,32 @@ describe('分层 Agent 导航（nav）与仓库不变量 E2E', () => {
       const linkDir = path.join(sandbox, '软链 调用');
       fs.mkdirSync(linkDir, { recursive: true });
       const linkedScript = path.join(linkDir, 'bulk-link.mjs');
-      fs.symlinkSync(path.join(WORKTREE_ROOT, 'cli', 'bulk.mjs'), linkedScript);
-      const viaLink = spawnSync(process.execPath, [linkedScript, 'nav', '--workspace', wsDir], {
-        cwd: linkDir,
-        encoding: 'utf8',
-      });
-      assert.equal(viaLink.status, 0, viaLink.stderr);
-      assert.match(viaLink.stdout, /svc-b/, '经符号链接调用 bulk.mjs 必须真正执行并输出导航内容');
+      let fileSymlinkSupported = true;
+      try {
+        fs.symlinkSync(path.join(WORKTREE_ROOT, 'cli', 'bulk.mjs'), linkedScript);
+      } catch (err) {
+        if (process.platform === 'win32' && err?.code === 'EPERM') {
+          // Windows 未开启开发者模式/管理员权限时不允许创建文件符号链接，跳过此子断言
+          fileSymlinkSupported = false;
+        } else {
+          throw err;
+        }
+      }
+      if (fileSymlinkSupported) {
+        const viaLink = spawnSync(process.execPath, [linkedScript, 'nav', '--workspace', wsDir], {
+          cwd: linkDir,
+          encoding: 'utf8',
+        });
+        assert.equal(viaLink.status, 0, viaLink.stderr);
+        assert.match(viaLink.stdout, /svc-b/, '经符号链接调用 bulk.mjs 必须真正执行并输出导航内容');
+      }
     } finally {
       cleanupDir(sandbox);
     }
   });
 
   it('repo_bulk 仓库不变量：零追踪态 JSON 文件，无废弃旧脚本残留，CI 模板齐全', () => {
-    const tracked = gitExec(['ls-files'], WORKTREE_ROOT).split('\n').filter(Boolean);
+    const tracked = gitExec(['ls-files'], WORKTREE_ROOT).split(/\r?\n/).filter(Boolean);
     const jsonFiles = tracked.filter((f) => f.endsWith('.json'));
     assert.deepEqual(jsonFiles, [], `仓库追踪态禁止存在 JSON 文件：${jsonFiles.join(', ')}`);
 
@@ -109,12 +121,15 @@ describe('分层 Agent 导航（nav）与仓库不变量 E2E', () => {
 
     // 新顶层核心资产齐全
     for (const f of [
+      'LICENSE',
+      '.gitattributes',
       'install.mjs',
       'README.md',
       'cli/bulk.mjs',
       'cli/lib/global.mjs',
       'skills/repo-bulk/SKILL.md',
       'skills/repo-bulk/references/commands.md',
+      'skills/repo-bulk/references/collaboration.md',
       'skills/repo-bulk/references/install.md',
     ]) {
       assert.ok(fs.existsSync(path.join(WORKTREE_ROOT, f)), `缺少核心文件 ${f}`);
@@ -124,6 +139,7 @@ describe('分层 Agent 导航（nav）与仓库不变量 E2E', () => {
     for (const f of [
       'github-actions-refresh.yml',
       'github-actions-child-gate.yml',
+      'github-actions-test.yml',
       'gitlab-ci-refresh.yml',
       'codeup-flow-refresh.yaml',
       'README.md',

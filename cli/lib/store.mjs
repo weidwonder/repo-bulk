@@ -267,6 +267,35 @@ export function saveLocalState(workspaceRoot, state) {
   fs.writeFileSync(p, `${stringifyYaml(payload)}\n`, 'utf8');
 }
 
+export function stripWinLongPathPrefix(p) {
+  const s = String(p || '');
+  if (/^\\\\\?\\UNC\\/i.test(s)) {
+    return `\\\\${s.slice(8)}`;
+  }
+  if (s.startsWith('\\\\?\\')) {
+    return s.slice(4);
+  }
+  return s;
+}
+
+export function normalizeFsPathForCompare(p) {
+  const resolved = stripWinLongPathPrefix(path.resolve(stripWinLongPathPrefix(p)));
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export function isPathSameOrInside(childPath, parentPath) {
+  const child = normalizeFsPathForCompare(childPath);
+  const parent = normalizeFsPathForCompare(parentPath);
+  if (child === parent) return true;
+  const prefix = parent.endsWith(path.sep) ? parent : `${parent}${path.sep}`;
+  return child.startsWith(prefix);
+}
+
+export function readSymlinkTarget(linkPath) {
+  const raw = stripWinLongPathPrefix(fs.readlinkSync(linkPath));
+  return stripWinLongPathPrefix(path.resolve(path.dirname(linkPath), raw));
+}
+
 export function isEntityMaterialized(workspaceRoot, entity) {
   const dir = entityAbsDir(workspaceRoot, entity);
   return fs.existsSync(path.join(dir, '.git'));
@@ -323,17 +352,17 @@ export function ensureEntityLocalSymlink(workspaceRoot, entity, localTargetDir) 
   }
 
   if (existingStat && existingStat.isSymbolicLink()) {
-    const rawCurrent = fs.readlinkSync(resolvedDir);
-    const currentTarget = path.resolve(path.dirname(resolvedDir), rawCurrent);
+    const currentTarget = readSymlinkTarget(resolvedDir);
     let currentRealTarget = null;
     try {
-      currentRealTarget = fs.realpathSync(resolvedDir);
+      currentRealTarget = stripWinLongPathPrefix(fs.realpathSync(resolvedDir));
     } catch {
       currentRealTarget = null;
     }
     if (
-      currentTarget === absTarget ||
-      (currentRealTarget !== null && currentRealTarget === realTarget)
+      normalizeFsPathForCompare(currentTarget) === normalizeFsPathForCompare(absTarget) ||
+      (currentRealTarget !== null &&
+        normalizeFsPathForCompare(currentRealTarget) === normalizeFsPathForCompare(realTarget))
     ) {
       return { ok: true, linked: true, existed: true, target: currentTarget };
     }
@@ -341,13 +370,18 @@ export function ensureEntityLocalSymlink(workspaceRoot, entity, localTargetDir) 
 
   const canonicalDir = (() => {
     try {
-      return path.join(fs.realpathSync(path.dirname(resolvedDir)), path.basename(resolvedDir));
+      return stripWinLongPathPrefix(
+        path.join(fs.realpathSync(path.dirname(resolvedDir)), path.basename(resolvedDir)),
+      );
     } catch {
       return resolvedDir;
     }
   })();
 
-  if (absTarget === resolvedDir || realTarget === canonicalDir) {
+  if (
+    normalizeFsPathForCompare(absTarget) === normalizeFsPathForCompare(resolvedDir) ||
+    normalizeFsPathForCompare(realTarget) === normalizeFsPathForCompare(canonicalDir)
+  ) {
     return { ok: false, error: '禁止创建指向自身路径的软链' };
   }
 
@@ -372,7 +406,10 @@ export function ensureEntityLocalSymlink(workspaceRoot, entity, localTargetDir) 
     }
   }
 
-  const finalTarget = realTarget !== canonicalDir ? realTarget : absTarget;
+  const finalTarget =
+    normalizeFsPathForCompare(realTarget) !== normalizeFsPathForCompare(canonicalDir)
+      ? stripWinLongPathPrefix(realTarget)
+      : absTarget;
   const linkType = process.platform === 'win32' ? 'junction' : 'dir';
   fs.symlinkSync(finalTarget, resolvedDir, linkType);
   return { ok: true, linked: true, existed: false, target: finalTarget };
@@ -425,8 +462,11 @@ export function ensureStubAndBulkLink(workspaceRoot, entity) {
   try {
     const st = fs.lstatSync(linkPath);
     if (st.isSymbolicLink()) {
-      const existing = fs.readlinkSync(linkPath);
-      if (existing === desired) {
+      const matchesExisting =
+        process.platform === 'win32'
+          ? normalizeFsPathForCompare(readSymlinkTarget(linkPath)) === normalizeFsPathForCompare(desired)
+          : fs.readlinkSync(linkPath) === desired;
+      if (matchesExisting) {
         needsCreate = false;
       } else {
         removeDirSymlink(linkPath);
@@ -558,8 +598,14 @@ export function askYesNo(promptText) {
 export function isDirectRun(metaUrl) {
   if (!process.argv[1]) return false;
   try {
-    return fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(metaUrl));
+    return (
+      normalizeFsPathForCompare(fs.realpathSync(path.resolve(process.argv[1]))) ===
+      normalizeFsPathForCompare(fs.realpathSync(fileURLToPath(metaUrl)))
+    );
   } catch {
-    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(metaUrl));
+    return (
+      normalizeFsPathForCompare(path.resolve(process.argv[1])) ===
+      normalizeFsPathForCompare(path.resolve(fileURLToPath(metaUrl)))
+    );
   }
 }
