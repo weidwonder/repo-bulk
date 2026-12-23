@@ -28,6 +28,7 @@
 
 ### 变更
 
+- 按 `readme-optimizer` 优化升级中英双语文档：英文主入口 `README.md` 与简体中文完整版 `README.zh-CN.md` 互链，补齐架构图、`bulk nav` 实跑输出示例、同类工具对比、环境变量与配置键参考表、非目标声明及精简贡献测试节。
 - 支持对已登记空壳实体重复执行 `bulk add <本机路径>` 就地升级为本机软链实体，并配套保护 `refresh` / `group move` / `pull` / `pull --materialize`（原子暂存克隆，失败保留原软链与 `local_link`）/ `push` / `remove` 全周期绝不改动或误删原本地目录。
 - `.bulk/config.yaml` 与 `.bulk/registry.yaml` 升级至 `version: 2`，工作区根目录自动探测（`findWorkspaceRoot`）改为仅检测 `.bulk/config.yaml` 以兼容零脚本副本项目集。
 - 仓库目录结构调整为仓库根 `install.mjs`、`cli/`、`skills/repo-bulk/`、`ci-templates/`、`test/`，移除旧 `.bulk/scripts/`、`.bulk/ci-templates/` 与 `.bulk/test/`。
