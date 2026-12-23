@@ -118,6 +118,7 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       assert.ok(fs.existsSync(path.join(fakeBulkHome, 'bin', 'bulk.cmd')));
       assert.ok(fs.existsSync(path.join(fakeBulkHome, 'skills', 'repo-bulk', 'SKILL.md')));
       assert.ok(fs.existsSync(path.join(fakeBulkHome, 'skills', 'repo-bulk', 'references', 'commands.md')));
+      assert.ok(fs.existsSync(path.join(fakeBulkHome, 'skills', 'repo-bulk', 'references', 'collaboration.md')));
       assert.ok(fs.existsSync(path.join(fakeBulkHome, 'skills', 'repo-bulk', 'references', 'install.md')));
 
       // Codex & Antigravity 均已创建指向 fakeBulkHome/skills/repo-bulk 的软链，ZCode 未安装跳过
@@ -126,6 +127,7 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       const zcodeLink = path.join(fakeHome, '.zcode', 'skills', 'repo-bulk');
       assert.equal(fs.lstatSync(codexLink).isSymbolicLink(), true);
       assert.equal(fs.realpathSync(codexLink), fs.realpathSync(path.join(fakeBulkHome, 'skills', 'repo-bulk')));
+      assert.ok(fs.existsSync(path.join(codexLink, 'references', 'collaboration.md')));
       assert.equal(fs.lstatSync(agyLink).isSymbolicLink(), true);
       assert.equal(fs.realpathSync(agyLink), fs.realpathSync(path.join(fakeBulkHome, 'skills', 'repo-bulk')));
       assert.equal(fs.existsSync(zcodeLink), false);

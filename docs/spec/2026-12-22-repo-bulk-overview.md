@@ -92,7 +92,7 @@ flowchart TD
 | 仓库/模块 | 改造分类 | 改动范围（只圈范围，不展开实现） | owner |
 |---|---|---|---|
 | `dw-system` | 🔧 修改 | `install.mjs` 默认 `docs-in-git=yes`；`dw-code-facts` §10.1/§10.2 + `dependency.md` + `commands.js` stub；`dw-workflow/references/确认门.md`；文档/卡片/CHANGELOG/测试 | weidwonder |
-| `repo_bulk` | 🔧 重构 + 🆕 新增 | 复刻 `dw-system` `docs/` 与 `engineering-context/`；`AGENTS.md`（workflow 块 + L1/L2/L3 原则）；重构 `cli/` 实现全量 PRD 命令与校验引擎；删除旧 `relations/` 与旧命令；新增 `ci-templates/` 与 `test/` 全量测试套件 | weidwonder |
+| `repo_bulk` | 🔧 重构 + 🆕 新增 | 复刻 `dw-system` `docs/` 与 `engineering-context/`；`AGENTS.md`（workflow 块与 `skills/repo-bulk/` 指针；完整 L1/L2/L3 原则归口 `skills/repo-bulk/references/collaboration.md`）；重构 `cli/` 实现全量 PRD 命令与校验引擎；删除旧 `relations/` 与旧命令；新增 `ci-templates/` 与 `test/` 全量测试套件 | weidwonder |
 
 > **不变的服务边界**：`dw-system` 的 `ctx` 解析与 `lint-cards` 基线模型、依赖仓事实卡路径、Triage/worktree/review-gate 核心机制、`direct` 模式禁 AI 定版本号均保持不变；未接入 `repo_bulk` 的独立单仓行为零破坏。
 
@@ -177,7 +177,7 @@ sequenceDiagram
 | 子 spec | 覆盖 | 状态 |
 |---|---|---|
 | `dw-system/docs/spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md` | `dw-system` 安装器默认值、依赖/CHANGELOG 契约、Spec 兼容门触发点与测试 | 已编写 |
-| `repo_bulk/docs/spec/2026-12-22-repo-bulk-core-eng-spec.md` | `repo_bulk` 文档体系、`AGENTS.md` 原则、CLI 全量命令、校验引擎、CI 模板与测试 | 已编写 |
+| `repo_bulk/docs/spec/2026-12-22-repo-bulk-core-eng-spec.md` | `repo_bulk` 文档体系、`AGENTS.md` 与 `skills/repo-bulk/` 协作原则、CLI 全量命令、校验引擎、CI 模板与测试 | 已编写 |
 
 ## 14. 定稿核查小表（A/B 两道核查）
 

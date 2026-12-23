@@ -44,7 +44,7 @@ bulk [-w <全局项目集名|路径>] [--timeout <秒>] <子命令> [参数] [�
 
 ## 逻辑仓库组管理
 
-顶层目录除保留项（`.` 开头、`docs`、`engineering-context`、`AGENTS.md`、`README.md`、`GEMINI.md`、`CHANGELOG.md`）外，目录即逻辑仓库组，支持任意深度嵌套。
+顶层目录除保留项外即逻辑仓库组，支持任意深度嵌套（保留项清单见 [多仓协作原则、目录布局与安全红线](collaboration.md)）。
 
 | 命令 | 说明 |
 |---|---|

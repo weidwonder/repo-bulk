@@ -59,7 +59,7 @@ authority_refs:
      - `findWorkspaceRoot` 改为向上查找 `.bulk/config.yaml`（适配无 `.bulk/scripts/` 的新建工作区）；
      - `add` 支持本机项目路径或 Git 地址、默认 `--light`、显式 `--real`（与 `--light` 互斥）、本机路径优先按 `origin` 干净克隆进项目集、不改原目录；
      - 更新 `post-merge` hook 为调用全局 `bulk refresh --quiet`（带 `~/.bulk/bin/bulk` 兜底）。
-  4. 按 `skill-principle` 建设路径新建 `skills/repo-bulk/`（`SKILL.md`、`references/commands.md`、`references/install.md`），提供清晰触发 description、工作流、案例、异常处理与失败驱动安装说明。
+  4. 按 `skill-principle` 建设路径维护 `skills/repo-bulk/`（`SKILL.md`、`references/commands.md`、`references/collaboration.md`、`references/install.md`），提供清晰触发 description、工作流、L1/L2/L3 多仓协作原则与权限安全红线、案例、异常处理与失败驱动安装说明。
   5. 新增仓库根 `README.md`（快速安装、建集、纳管、日常同步、校验门控、跨目录使用、卸载与排错）。
   6. 同步更新 `AGENTS.md`、`docs/ARCHITECTURE.md`、`docs/REQUIREMENTS.md`、`engineering-context/` 卡片与 `probe-set.md`、`CHANGELOG.md` `## 未发布`，并编写覆盖全部新增与既有功能的全量测试套件。
 - **不做什么**：

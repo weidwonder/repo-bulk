@@ -8,7 +8,7 @@
 >
 > - **架构与模块分层**：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
 > - **需求与文档索引**：[docs/REQUIREMENTS.md](./docs/REQUIREMENTS.md)、[docs/index.md](./docs/index.md)
-> - **Agent 技能权威源**：[SKILL.md](./skills/repo-bulk/SKILL.md)（[命令参考](./skills/repo-bulk/references/commands.md)、[多仓协作原则与安全红线](./skills/repo-bulk/references/collaboration.md)、[跨平台安装与卸载](./skills/repo-bulk/references/install.md)）
+> - **Agent 技能权威源**：[SKILL.md](./skills/repo-bulk/SKILL.md)（[命令参考](./skills/repo-bulk/references/commands.md)、[多仓协作原则、目录布局与安全红线](./skills/repo-bulk/references/collaboration.md)、[跨平台安装与卸载](./skills/repo-bulk/references/install.md)）
 
 ## 项目全局记忆与工程红线
 

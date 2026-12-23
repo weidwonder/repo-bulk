@@ -278,7 +278,7 @@ Invariant 4: 非交互 git 执行永不卡死、绝不绕过权限
 |---|---|---|
 | AC-001 | §0 阅读导引齐全 | — |
 | AC-002 | `repo_bulk` 完整具备 `dw-system` 风格 `docs/` 与 `engineering-context/`，`docs/ARCHITECTURE.md` 含固定预期依赖表，`.gitignore` 与保留名对齐 | FR-001 |
-| AC-003 | `repo_bulk/AGENTS.md` 含 `dw-workflow` 标记块与完整 L1/L2/L3 原则、交接约定及跨仓合并闸 | FR-002 |
+| AC-003 | `repo_bulk/AGENTS.md` 含 `dw-workflow` 标记块与指向 `skills/repo-bulk/` 的指针；完整 L1/L2/L3 原则、交接约定及跨仓合并闸单一归口于 `skills/repo-bulk/references/collaboration.md`（修订见 `2026-12-23-slim-workspace-agents-md-lean-change-spec.md`） | FR-002 |
 | AC-004 | 定位卡集中存 `.bulk/repos/<id>/profile.md`，程序化校验 `一句话定位` 与 ≤5,000 字符硬闸 | FR-003 |
 | AC-005 | `group` 支持任意嵌套组、保留名与路径防穿越校验、`group move` 脏/worktree 阻止及移动后 ID/定位卡/软链深度保持一致 | FR-004, FR-005 |
 | AC-006 | `add` / `remove` / `archive` / `unarchive` 覆盖凭据拒绝、SSH/HTTPS 去重、分身分支 `/` 转 `-`、全局 ID 唯一、轻量模式、白名单 fail-closed 级联、循环终止、无权限空壳、重 `add` 接管与归档重激活 | FR-006, FR-007, FR-008, FR-009 |
