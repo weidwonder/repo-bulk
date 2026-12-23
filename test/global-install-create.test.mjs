@@ -182,20 +182,27 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       }
       assert.equal(fs.readFileSync(foreignBulk, 'utf8'), '#!/bin/sh\necho foreign\n');
 
-      // 5) Node 20 兼容回归：使用 --no-experimental-detect-module 执行 bin/bulk 必须正常运行
-      if (process.platform !== 'win32') {
-        const node20Compat = spawnSync(
-          process.execPath,
-          ['--no-experimental-detect-module', path.join(fakeBulkHome, 'bin', 'bulk'), '--help'],
-          {
-            cwd: sandbox,
-            encoding: 'utf8',
-            env: { ...process.env, HOME: fakeHome, BULK_HOME: fakeBulkHome },
-          },
-        );
-        assert.equal(node20Compat.status, 0, node20Compat.stderr);
-        assert.match(node20Compat.stdout, /bulk —/);
-      }
+      // 5) Node 20 兼容与祖先 package.json("type":"module") 免疫回归：bin-entry.mjs 与 bin 包装器在两类环境下均正常运行
+      const node20Compat = spawnSync(
+        process.execPath,
+        ['--no-experimental-detect-module', path.join(fakeBulkHome, 'app', 'cli', 'bin-entry.mjs'), '--help'],
+        {
+          cwd: sandbox,
+          encoding: 'utf8',
+          env: { ...process.env, HOME: fakeHome, BULK_HOME: fakeBulkHome },
+        },
+      );
+      assert.equal(node20Compat.status, 0, node20Compat.stderr);
+      assert.match(node20Compat.stdout, /bulk —/);
+
+      const esmParent = path.join(sandbox, 'esm-ancestor');
+      const esmBulkHome = path.join(esmParent, '.bulk');
+      fs.mkdirSync(esmParent, { recursive: true });
+      fs.writeFileSync(path.join(esmParent, 'package.json'), '{"type":"module"}\n', 'utf8');
+      assert.equal(runInstaller(['--home', esmBulkHome, '--no-bin-link'], { homeDir: fakeHome, bulkHome: null }).code, 0);
+      const esmHelp = runInstalledBulk(esmBulkHome, ['--help'], { cwd: esmParent, homeDir: fakeHome, unsetBulkHomeEnv: true });
+      assert.equal(esmHelp.code, 0, esmHelp.stderr);
+      assert.match(esmHelp.stdout, /bulk —/);
 
       // 6) 自定义 --home 安装后，即使未设置 BULK_HOME 环境变量，调用 <customHome>/bin/bulk 仍自动推导 BULK_HOME
       const customHome = path.join(sandbox, 'custom-bulk-root');

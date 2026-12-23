@@ -34,6 +34,7 @@
 
 ### 修复
 
+- 修复安装入口 `bin/bulk`（POSIX `#!/bin/sh`）与 `bin/bulk.cmd`（Windows `(goto) 2>nul`）统一调用显式 ESM 入口 `cli/bin-entry.mjs`，避免安装目录位于含 `"type": "module"` 的祖先 `package.json` 下时触发 `require is not defined`。
 - 修复 Windows 兼容边界：统一剥离 junction `readlinkSync` 的 `\\?\` 扩展前缀与尾反斜杠并做 Windows 大小写无关路径比较、修复 `file:///C:/...` 规范化、修复 Git 输出的 CRLF（`\r\n`）解析、改进 `bulk.cmd` 包装器避免自删除回读并传播退出码、为运行时清理补齐 `rmSync` 重试，以及在 Windows `group move` 移动软链失败时安全回退重建 junction。
 - 修复 `parseDependencyFile` 解析带 `@scope/pkg` 前缀的包名与带反引号/加粗/附加说明文字的锁定版本行被错误按首个 `@` 切分的问题。
 - 加固 Git 参数注入防护（`assertSafeGitArg` 与显式 `--` 选项终止符）及 `matchesCascadeAllowlist` 裸通配符拦截。
