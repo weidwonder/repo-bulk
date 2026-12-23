@@ -257,6 +257,15 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       assert.ok(fs.existsSync(path.join(ws1, '.bulk', 'hooks', 'post-merge')));
       assert.ok(fs.existsSync(path.join(ws1, 'docs', 'ARCHITECTURE.md')));
       assert.ok(fs.existsSync(path.join(ws1, 'AGENTS.md')));
+      const ws1Agents = fs.readFileSync(path.join(ws1, 'AGENTS.md'), 'utf8');
+      assert.match(ws1Agents, /repo_bulk` 工作区：`my-ws`/);
+      assert.match(ws1Agents, /`repo-bulk` 技能/);
+      assert.match(ws1Agents, /docs\/ARCHITECTURE\.md/);
+      assert.match(ws1Agents, /## 项目全局记忆/);
+      assert.doesNotMatch(ws1Agents, /## 常用命令/);
+      assert.doesNotMatch(ws1Agents, /## 集群多 Agent 分级协作原则/);
+      assert.doesNotMatch(ws1Agents, /bulk group create/);
+      assert.ok(fs.existsSync(path.join(fakeBulkHome, 'skills', 'repo-bulk', 'references', 'collaboration.md')));
       assert.ok(fs.existsSync(path.join(ws1, 'CHANGELOG.md')));
       assert.ok(fs.existsSync(path.join(ws1, '.git')));
       // 关键不变量：新建工作区绝对不含 .bulk/scripts/
