@@ -84,7 +84,7 @@ describe('分层 Agent 导航（nav）与仓库不变量 E2E', () => {
       const linkDir = path.join(sandbox, '软链 调用');
       fs.mkdirSync(linkDir, { recursive: true });
       const linkedScript = path.join(linkDir, 'bulk-link.mjs');
-      fs.symlinkSync(path.join(WORKTREE_ROOT, '.bulk', 'scripts', 'bulk.mjs'), linkedScript);
+      fs.symlinkSync(path.join(WORKTREE_ROOT, 'cli', 'bulk.mjs'), linkedScript);
       const viaLink = spawnSync(process.execPath, [linkedScript, 'nav', '--workspace', wsDir], {
         cwd: linkDir,
         encoding: 'utf8',
@@ -103,9 +103,22 @@ describe('分层 Agent 导航（nav）与仓库不变量 E2E', () => {
 
     // 替换清单核销：旧目录与旧模块均已删除
     assert.equal(fs.existsSync(path.join(WORKTREE_ROOT, '.bulk', 'relations')), false);
-    assert.equal(fs.existsSync(path.join(WORKTREE_ROOT, '.bulk', 'scripts', 'lib', 'workspace.mjs')), false);
-    assert.equal(fs.existsSync(path.join(WORKTREE_ROOT, '.bulk', 'scripts', 'lib', 'query.mjs')), false);
-    assert.equal(fs.existsSync(path.join(WORKTREE_ROOT, '.bulk', 'scripts', 'lib', 'glob.mjs')), false);
+    assert.equal(fs.existsSync(path.join(WORKTREE_ROOT, '.bulk', 'scripts')), false);
+    assert.equal(fs.existsSync(path.join(WORKTREE_ROOT, '.bulk', 'test')), false);
+    assert.equal(fs.existsSync(path.join(WORKTREE_ROOT, '.bulk', 'ci-templates')), false);
+
+    // 新顶层核心资产齐全
+    for (const f of [
+      'install.mjs',
+      'README.md',
+      'cli/bulk.mjs',
+      'cli/lib/global.mjs',
+      'skills/repo-bulk/SKILL.md',
+      'skills/repo-bulk/references/commands.md',
+      'skills/repo-bulk/references/install.md',
+    ]) {
+      assert.ok(fs.existsSync(path.join(WORKTREE_ROOT, f)), `缺少核心文件 ${f}`);
+    }
 
     // 三平台 CI 模板齐全
     for (const f of [
@@ -115,7 +128,7 @@ describe('分层 Agent 导航（nav）与仓库不变量 E2E', () => {
       'codeup-flow-refresh.yaml',
       'README.md',
     ]) {
-      assert.ok(fs.existsSync(path.join(WORKTREE_ROOT, '.bulk', 'ci-templates', f)), `缺少 CI 模板 ${f}`);
+      assert.ok(fs.existsSync(path.join(WORKTREE_ROOT, 'ci-templates', f)), `缺少 CI 模板 ${f}`);
     }
   });
 });

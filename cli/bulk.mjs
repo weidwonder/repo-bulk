@@ -2,8 +2,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  createWorkspaceProject,
+  formatUninstallReport,
+  listGlobalWorkspaces,
+  resolveWorkspaceArg,
+  uninstallGlobalBulk,
+  unregisterGlobalWorkspace,
+} from './lib/global.mjs';
 import { queryNav } from './lib/nav.mjs';
-import { findWorkspaceRoot } from './lib/store.mjs';
 import {
   addEntity,
   createGroup,
@@ -24,25 +31,33 @@ import {
   validateWorkspace,
 } from './lib/validate.mjs';
 
-const HELP = `repo_bulk CLI — 纯程序化大系统级多仓库元工作区工具（零依赖 Node.js ≥20）
+const HELP = `bulk — 纯程序化大系统级多仓库元工作区全局 CLI（零依赖 Node.js ≥20）
 
 用法：
-  node .bulk/scripts/bulk.mjs <命令> [参数] [选项]
+  bulk [-w <全局项目集名|路径>] <命令> [参数] [选项]
 
 通用选项：
-  --workspace <路径>                                       显式指定 repo_bulk 元工作区根路径（子仓 CI 常用）
+  -w, --workspace <名|路径>                                指定项目集（优先匹配 ~/.bulk/workspaces.yaml 全局名，其次按路径解析）
   --timeout <秒>                                           单仓 Git 操作超时时间（正数秒）
 
-命令：
+全局项目集与安装管理：
+  create [./]<项目集目录> [--name <全局名>]                 新建无脚本副本的项目集并全局唯一注册
+  list                                                     列出全部已登记的全局项目集与状态
+  unregister <全局名>                                      注销全局注册表记录（不删磁盘目录）
+  uninstall [--yes] [--dry-run]                            安全卸载 ~/.bulk/ 及受管软链（绝不删用户项目集）
+
+逻辑仓库组管理：
   group create <组路径>                                    创建逻辑仓库组（支持任意深度嵌套）
   group list                                               树形列出全部逻辑组与实体
   group move <实体ID> <目标组路径|/>                        移动实体到指定嵌套组（脏/worktree 阻止）
 
-  add <git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light] [--transitional] [--no-cascade] [--source <local|ci>] [--timeout <秒>]
-                                                           精准登记子项目（双文件提取 + 白名单级联）
+精准纳管与生命周期：
+  add <本机路径|git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light | --real] [--transitional] [--no-cascade] [--source <local|ci>] [--timeout <秒>]
+                                                           精准登记子项目（默认 --light 仅拉元信息；加 --real 拉取实体仓）
   remove <实体ID>                                           移除登记与集中定位卡（保留本地源码）
   archive <实体ID> / unarchive <实体ID>                     归档下线 / 重新激活实体
 
+按权限安全批量同步与刷新：
   pull [--group <组>] [--entity <ID>] [--materialize] [--timeout <秒>] [--source <local|ci>]
                                                            按权限安全批量拉取（无权限跳过留空壳）
   push [--group <组>] [--entity <ID>] [--yes] [--force-invalid] [--timeout <秒>]
@@ -50,6 +65,7 @@ const HELP = `repo_bulk CLI — 纯程序化大系统级多仓库元工作区工
   refresh [--group <组>] [--source <local|ci>] [--quiet] [--timeout <秒>]
                                                            重建空壳/软链并刷新脱敏摘要与 STATUS.md
 
+纯程序化校验、门控与分层导航：
   validate [--group <组>] [--entity <ID>] [--strict]       全量/按组程序化校验与架构漂移比对
   validate --check-merge <目录|实体ID> [--base <ref>]       上游合入前 CHANGELOG 门控（兼容 PR 发版件）
   validate --check-release <目录|实体ID>                    上游发版严格 SemVer 升位门控（含 0.x 规则）
@@ -57,13 +73,26 @@ const HELP = `repo_bulk CLI — 纯程序化大系统级多仓库元工作区工
                                                            下游升级 5 步自主程序化侦测
   validate --upstream-impact <上游实体ID>                   上游 Spec 兼容取舍反查全部下游影响面
   export-deps-draft [--group <组>]                         只读导出预期项目间依赖表 Markdown 草稿
-
   nav [实体ID|组路径|关键词] [--group <组>]                 Agent 分层导航（全局总索引 / 1～2 跳明细）
 `;
 
 function parseArgs(argv) {
   const positional = [];
   const flags = {};
+  const boolFlags = new Set([
+    'help',
+    'light',
+    'real',
+    'transitional',
+    'no-cascade',
+    'materialize',
+    'yes',
+    'force-invalid',
+    'quiet',
+    'strict',
+    'dry-run',
+  ]);
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--') {
@@ -76,17 +105,6 @@ function parseArgs(argv) {
         flags[arg.slice(2, eq)] = arg.slice(eq + 1);
       } else {
         const key = arg.slice(2);
-        const boolFlags = new Set([
-          'help',
-          'light',
-          'transitional',
-          'no-cascade',
-          'materialize',
-          'yes',
-          'force-invalid',
-          'quiet',
-          'strict',
-        ]);
         if (boolFlags.has(key)) {
           flags[key] = true;
         } else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
@@ -95,6 +113,14 @@ function parseArgs(argv) {
           flags[key] = true;
         }
       }
+    } else if (arg === '-w') {
+      if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) {
+        flags.workspace = argv[++i];
+      } else {
+        flags.workspace = '';
+      }
+    } else if (arg.startsWith('-w=')) {
+      flags.workspace = arg.slice(3);
     } else if (arg === '-h') {
       flags.help = true;
     } else if (arg === '-y') {
@@ -138,8 +164,8 @@ function printPushPrecheck(precheck) {
   console.log('');
 }
 
-async function main() {
-  const { positional, flags } = parseArgs(process.argv.slice(2));
+export async function runCliMain(argv = process.argv.slice(2)) {
+  const { positional, flags } = parseArgs(argv);
   const cmd = positional[0];
 
   if (!cmd || flags.help || cmd === 'help') {
@@ -147,16 +173,86 @@ async function main() {
     process.exit(0);
   }
 
+  // 全局级命令：不依赖当前目录位于某个项目集内
+  if (cmd === 'create') {
+    const res = await createWorkspaceProject(positional[1], {
+      cwd: process.cwd(),
+      name: typeof flags.name === 'string' ? flags.name : undefined,
+    });
+    if (!res.ok) {
+      console.error(`错误：${res.error}`);
+      process.exit(1);
+    }
+    console.log(`已创建并全局注册项目集 "${res.name}"：${res.path}`);
+    console.log(`后续在任意目录可执行：bulk -w ${res.name} nav`);
+    return;
+  }
+
+  if (cmd === 'list') {
+    const res = listGlobalWorkspaces();
+    if (res.workspaces.length === 0) {
+      console.log('尚未在全局注册表中登记任何项目集（可用 bulk create ./my-platform 新建）。');
+      return;
+    }
+    console.log('| 项目集名称 | 本地路径 | 状态 | 实体数(活跃/总计) |');
+    console.log('|---|---|---|---|');
+    for (const w of res.workspaces) {
+      const st = w.exists ? '正常' : '路径缺失（可用 bulk unregister 清理）';
+      const cnt = w.exists ? `${w.activeCount}/${w.entityCount}` : '—';
+      console.log(`| ${w.name} | ${w.path} | ${st} | ${cnt} |`);
+    }
+    return;
+  }
+
+  if (cmd === 'unregister') {
+    const res = unregisterGlobalWorkspace(positional[1]);
+    if (!res.ok) {
+      console.error(`错误：${res.error}`);
+      process.exit(1);
+    }
+    console.log(`已从全局注册表注销项目集 "${res.name}"（原目录保留未删：${res.path}）。`);
+    return;
+  }
+
+  if (cmd === 'uninstall') {
+    const res = await uninstallGlobalBulk({
+      dryRun: Boolean(flags['dry-run']),
+      yes: Boolean(flags.yes),
+      onPlanPrint: (plan) => {
+        console.log(formatUninstallReport({ ...plan, executed: false }));
+      },
+    });
+    if (!res.ok) {
+      console.error(`错误：${res.error}`);
+      process.exit(1);
+    }
+    if (res.cancelled) {
+      console.log(res.notice);
+      return;
+    }
+    console.log(formatUninstallReport(res));
+    return;
+  }
+
   const timeoutSec = parseTimeoutOption(flags.timeout);
-  const workspaceRoot = flags.workspace ? path.resolve(String(flags.workspace)) : findWorkspaceRoot(process.cwd());
+  const hasExplicitWorkspace = flags.workspace !== undefined;
+  if (hasExplicitWorkspace && (flags.workspace === '' || flags.workspace === true)) {
+    console.error('错误：-w / --workspace 必须指定项目集全局名称或路径');
+    process.exit(1);
+  }
 
   const allowWithoutWorkspace =
     cmd === 'validate' &&
     Boolean(flags['check-merge'] || flags['check-release'] || flags['check-upgrade'] || flags['upstream-impact']);
 
-  if (!workspaceRoot && !allowWithoutWorkspace) {
-    console.error('错误：未定位到 repo_bulk 工作区（缺少 .bulk/config.yaml 与 .bulk/scripts/bulk.mjs）。');
-    process.exit(1);
+  const wsRes = resolveWorkspaceArg(hasExplicitWorkspace ? String(flags.workspace) : null, process.cwd());
+  let workspaceRoot = wsRes.ok ? wsRes.root : null;
+
+  if (!workspaceRoot) {
+    if (hasExplicitWorkspace || !allowWithoutWorkspace) {
+      console.error(`错误：${wsRes.error}`);
+      process.exit(1);
+    }
   }
 
   switch (cmd) {
@@ -191,10 +287,12 @@ async function main() {
 
     case 'add': {
       const res = await addEntity(workspaceRoot, positional[1], {
+        cwd: process.cwd(),
         group: flags.group || '',
         branch: flags.branch || null,
         id: flags.id || null,
         light: Boolean(flags.light),
+        real: Boolean(flags.real),
         transitional: Boolean(flags.transitional),
         noCascade: Boolean(flags['no-cascade']),
         source: flags.source || 'local',
@@ -206,7 +304,9 @@ async function main() {
         process.exit(1);
       }
       if (!res.alreadyExists) {
-        console.log(`已登记 ${res.added.length} 个实体：${res.added.map((e) => `${e.id}(${e.group || '/'}@${e.branch})`).join(', ')}`);
+        console.log(
+          `已登记 ${res.added.length} 个实体：${res.added.map((e) => `${e.id}(${e.group || '/'}@${e.branch}${e.light ? ',light' : ',real'})`).join(', ')}`,
+        );
       }
       return;
     }
@@ -392,8 +492,8 @@ async function main() {
   }
 }
 
-// 仅作为主脚本执行时运行 main，支持单测直接导入纯格式化函数；
-// 用 realpathSync + fileURLToPath 兼容软链调用（含子仓挂载 .bulk）、含空格/中文目录与 Windows 盘符路径。
+// 仅作为主脚本执行时运行 main，支持单测直接导入纯格式化函数及 bin/bulk 包装调用；
+// 用 realpathSync + fileURLToPath 兼容软链调用、含空格/中文目录与 Windows 盘符路径。
 function isDirectRun() {
   if (!process.argv[1]) return false;
   try {
@@ -404,7 +504,7 @@ function isDirectRun() {
 }
 
 if (isDirectRun()) {
-  main().catch((err) => {
+  runCliMain().catch((err) => {
     console.error(`执行异常：${err?.stack || err}`);
     process.exit(1);
   });

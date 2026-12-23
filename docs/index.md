@@ -5,15 +5,18 @@
 ## 真相源与待办（`docs/` 根与实现真相源）
 
 - **[需求真相源](./REQUIREMENTS.md)** — `repo_bulk` 当前已实现的功能现状、安全边界与命令集。
-- **[架构真相源](./ARCHITECTURE.md)** — 设计优先的大系统架构文档与固定表头「预期项目间依赖表」。
+- **[架构真相源](./ARCHITECTURE.md)** — 设计优先的大系统架构文档、核心模块表与固定表头「预期项目间依赖表」。
 - **[能力登记表（实现真相源）](../engineering-context/capability-registry.md)** — 产品能力到权威实现模块、测试入口与废弃陷阱项的映射。
 - **[仓库地图卡（实现真相源）](../engineering-context/cards/repo_bulk.md)** — `repo_bulk` 业务域划分、域卡指针与跨域陷阱。
 - **[TODO](./TODO.md)** — 尚未实现的功能与待演进事项唯一出口。
 
-## 现行设计与规范（`docs/spec/`）
+## 现行设计与规范（`docs/spec/` 与 `docs/plan/`）
 
+- **[bulk 全局命令行与技能分发 Overview](./spec/2026-12-22-bulk-global-cli-overview.md)** — 全局 `~/.bulk/` 安装形态、全局注册表、默认轻量 `add`、宿主技能软链与 `dw-system` 联动顶层架构。
+- **[repo_bulk 全局命令行、注册表、技能与卸载技术 Spec](./spec/2026-12-22-repo-bulk-global-cli-eng-spec.md)** — `install.mjs`、`create`/`list`/`unregister`/`uninstall`、`add` 本机路径与 `--light`/`--real`、`skills/repo-bulk/` 与 `README.md` 规格（FR-001..FR-009 / AC-001..AC-007）。
+- **[repo_bulk 全局命令行 Coding Plan](./plan/2026-12-23-repo-bulk-global-cli-coding-plan.md)** — 5 任务实施切片、目录迁移与替换清单核销计划。
 - **[repo_bulk 顶层架构 Overview](./spec/2026-12-22-repo-bulk-overview.md)** — `dw-system` 与 `repo_bulk` 跨仓协同边界、模块划分、通信契约与端到端不变量。
-- **[repo_bulk 核心引擎技术 Spec](./spec/2026-12-22-repo-bulk-core-eng-spec.md)** — 数据模型、11 条 CLI 子命令、纯程序化校验与门控引擎规格（FR-001..FR-022 / AC-001..AC-012）。
+- **[repo_bulk 核心引擎技术 Spec](./spec/2026-12-22-repo-bulk-core-eng-spec.md)** — 数据模型、纯程序化校验与门控引擎规格（FR-001..FR-022 / AC-001..AC-012）。
 
 ## 报告（`docs/report/`）
 

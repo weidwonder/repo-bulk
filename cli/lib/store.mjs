@@ -393,8 +393,7 @@ export function findWorkspaceRoot(startDir = process.cwd()) {
   let cur = path.resolve(startDir);
   while (true) {
     const bulkConfig = path.join(cur, '.bulk', 'config.yaml');
-    const bulkScripts = path.join(cur, '.bulk', 'scripts', 'bulk.mjs');
-    if (fs.existsSync(bulkConfig) && fs.existsSync(bulkScripts)) {
+    if (fs.existsSync(bulkConfig)) {
       return cur;
     }
     // 不越过 .tmp 隔离边界向上误命中外层元仓库

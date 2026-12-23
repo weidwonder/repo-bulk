@@ -7,8 +7,8 @@ import {
   hasCredentialsInUrl,
   normalizeGitUrl,
   sanitizeBranchForId,
-} from '../scripts/lib/git.mjs';
-import { matchesCascadeAllowlist } from '../scripts/lib/sync.mjs';
+} from '../cli/lib/git.mjs';
+import { matchesCascadeAllowlist } from '../cli/lib/sync.mjs';
 import {
   parseAgentsMergeGate,
   parseBuildManifests,
@@ -16,7 +16,7 @@ import {
   parseDependencyFile,
   parseExpectedDepsTable,
   parseProfileCard,
-} from '../scripts/lib/parsers.mjs';
+} from '../cli/lib/parsers.mjs';
 import {
   compareSemver,
   defaultRangeFor,
@@ -24,8 +24,8 @@ import {
   parseSemver,
   satisfiesRange,
   validateReleaseBump,
-} from '../scripts/lib/semver.mjs';
-import { parseYaml, stringifyYaml } from '../scripts/lib/yaml.mjs';
+} from '../cli/lib/semver.mjs';
+import { parseYaml, stringifyYaml } from '../cli/lib/yaml.mjs';
 import { cleanupDir, createTestSandbox, makeChangelogMd, makeDepMd } from './helpers.mjs';
 
 describe('URL 凭据拦截、标准化与分支规范化', () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { loadRegistry } from '../scripts/lib/store.mjs';
+import { loadRegistry } from '../cli/lib/store.mjs';
 import {
   cleanupDir,
   createBareRepo,
@@ -97,7 +97,11 @@ describe('嵌套仓库组、保留名、移动保护与精准 add/remove/archive
       assert.equal(conflict.code, 1);
       assert.match(conflict.stderr, /全局唯一/);
 
-      // 轻量模式
+      // 默认即为轻量模式，--light --real 互斥报错，--real 标记为非轻量并立即克隆
+      assert.equal(loadRegistry(wsDir).repos.find((r) => r.id === 'core-sdk')?.light, true);
+      const conflictFlags = runCli(wsDir, ['add', bareOther, '--light', '--real']);
+      assert.equal(conflictFlags.code, 1);
+      assert.match(conflictFlags.stderr, /互斥/);
       assert.equal(runCli(wsDir, ['add', bareOther, '--light']).code, 0);
       assert.equal(loadRegistry(wsDir).repos.find((r) => r.id === 'other')?.light, true);
     } finally {
@@ -198,7 +202,7 @@ describe('嵌套仓库组、保留名、移动保护与精准 add/remove/archive
     try {
       const { wsDir } = createWorkspace(sandbox);
       const bareA = createBareRepo(sandbox, 'app-a', { 'CHANGELOG.md': makeChangelogMd() });
-      assert.equal(runCli(wsDir, ['add', bareA, '--group', 'skills/common']).code, 0);
+      assert.equal(runCli(wsDir, ['add', bareA, '--group', 'skills/common', '--real']).code, 0);
       assert.equal(runCli(wsDir, ['pull']).code, 0);
 
       const appDir = path.join(wsDir, 'skills', 'common', 'app-a');
@@ -241,7 +245,7 @@ describe('嵌套仓库组、保留名、移动保护与精准 add/remove/archive
       const bareOther = createBareRepo(sandbox, 'other-repo', { 'CHANGELOG.md': makeChangelogMd() });
 
       const { wsDir } = createWorkspace(sandbox, { allowlist: [path.join(sandbox, 'remotes')] });
-      assert.equal(runCli(wsDir, ['add', bareA]).code, 0);
+      assert.equal(runCli(wsDir, ['add', bareA, '--real']).code, 0);
       assert.equal(runCli(wsDir, ['pull']).code, 0);
 
       const rmRes = runCli(wsDir, ['remove', 'lib-b']);

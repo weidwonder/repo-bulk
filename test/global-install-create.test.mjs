@@ -1,0 +1,454 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { loadGlobalWorkspaces, loadInstallManifest } from '../cli/lib/global.mjs';
+import { loadRegistry, loadSummary } from '../cli/lib/store.mjs';
+import {
+  INSTALLER_ENTRY,
+  WORKTREE_ROOT,
+  cleanupDir,
+  createBareRepo,
+  createTestSandbox,
+  gitExec,
+  makeChangelogMd,
+  makeDepMd,
+  writeValidProfile,
+} from './helpers.mjs';
+
+function runInstalledBulk(bulkHome, args, { cwd, homeDir, extraEnv = {} }) {
+  const binPath = process.platform === 'win32'
+    ? path.join(bulkHome, 'bin', 'bulk.cmd')
+    : path.join(bulkHome, 'bin', 'bulk');
+  const res =
+    process.platform === 'win32'
+      ? spawnSync('cmd.exe', ['/c', binPath, ...args], {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            HOME: homeDir,
+            USERPROFILE: homeDir,
+            BULK_HOME: bulkHome,
+            GIT_TERMINAL_PROMPT: '0',
+            GIT_ASKPASS: '',
+            ...extraEnv,
+          },
+        })
+      : spawnSync(binPath, args, {
+          cwd,
+          encoding: 'utf8',
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            HOME: homeDir,
+            BULK_HOME: bulkHome,
+            GIT_TERMINAL_PROMPT: '0',
+            GIT_ASKPASS: '',
+            ...extraEnv,
+          },
+        });
+  return {
+    code: res.status ?? 1,
+    stdout: res.stdout || '',
+    stderr: res.stderr || '',
+  };
+}
+
+function runInstaller(args, { homeDir, bulkHome, pathEnv, cwd = WORKTREE_ROOT }) {
+  const env = {
+    ...process.env,
+    HOME: homeDir,
+    USERPROFILE: homeDir,
+    BULK_HOME: bulkHome,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ASKPASS: '',
+  };
+  if (pathEnv !== undefined) {
+    env.PATH = pathEnv;
+  }
+  const res = spawnSync(process.execPath, [INSTALLER_ENTRY, ...args], {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env,
+  });
+  return {
+    code: res.status ?? 1,
+    stdout: res.stdout || '',
+    stderr: res.stderr || '',
+  };
+}
+
+describe('全局安装器（install.mjs）、宿主自动软链、全局项目集注册表与安全卸载', () => {
+  it('install.mjs 支持 --dry-run、安装到隔离 BULK_HOME、自动软链已存在宿主、跳过冲突与幂等重装', () => {
+    const sandbox = createTestSandbox('global-install');
+    try {
+      const fakeHome = path.join(sandbox, 'fake-home');
+      const fakeBulkHome = path.join(fakeHome, '.bulk');
+      const fakeLocalBin = path.join(fakeHome, '.local', 'bin');
+      fs.mkdirSync(path.join(fakeHome, '.codex'), { recursive: true });
+      fs.mkdirSync(path.join(fakeHome, '.gemini'), { recursive: true });
+      fs.mkdirSync(fakeLocalBin, { recursive: true });
+      // ZCode 未安装（不创建 .zcode）
+
+      const customPath = `${fakeLocalBin}${path.delimiter}${process.env.PATH || ''}`;
+
+      // 1) --dry-run 零写入
+      const dry = runInstaller(['--dry-run'], { homeDir: fakeHome, bulkHome: fakeBulkHome, pathEnv: customPath });
+      assert.equal(dry.code, 0, dry.stderr);
+      assert.match(dry.stdout, /演练模式/);
+      assert.equal(fs.existsSync(fakeBulkHome), false);
+      assert.equal(fs.existsSync(path.join(fakeHome, '.codex', 'skills', 'repo-bulk')), false);
+
+      // 2) 正式安装
+      const inst = runInstaller([], { homeDir: fakeHome, bulkHome: fakeBulkHome, pathEnv: customPath });
+      assert.equal(inst.code, 0, inst.stderr);
+      assert.ok(fs.existsSync(path.join(fakeBulkHome, 'app', 'cli', 'bulk.mjs')));
+      assert.ok(fs.existsSync(path.join(fakeBulkHome, 'bin', 'bulk')));
+      assert.ok(fs.existsSync(path.join(fakeBulkHome, 'bin', 'bulk.cmd')));
+      assert.ok(fs.existsSync(path.join(fakeBulkHome, 'skills', 'repo-bulk', 'SKILL.md')));
+      assert.ok(fs.existsSync(path.join(fakeBulkHome, 'skills', 'repo-bulk', 'references', 'commands.md')));
+      assert.ok(fs.existsSync(path.join(fakeBulkHome, 'skills', 'repo-bulk', 'references', 'install.md')));
+
+      // Codex & Antigravity 均已创建指向 fakeBulkHome/skills/repo-bulk 的软链，ZCode 未安装跳过
+      const codexLink = path.join(fakeHome, '.codex', 'skills', 'repo-bulk');
+      const agyLink = path.join(fakeHome, '.gemini', 'config', 'skills', 'repo-bulk');
+      const zcodeLink = path.join(fakeHome, '.zcode', 'skills', 'repo-bulk');
+      assert.equal(fs.lstatSync(codexLink).isSymbolicLink(), true);
+      assert.equal(fs.realpathSync(codexLink), fs.realpathSync(path.join(fakeBulkHome, 'skills', 'repo-bulk')));
+      assert.equal(fs.lstatSync(agyLink).isSymbolicLink(), true);
+      assert.equal(fs.realpathSync(agyLink), fs.realpathSync(path.join(fakeBulkHome, 'skills', 'repo-bulk')));
+      assert.equal(fs.existsSync(zcodeLink), false);
+
+      // ~/.local/bin/bulk 软链就绪且可执行
+      if (process.platform !== 'win32') {
+        const binLink = path.join(fakeLocalBin, 'bulk');
+        assert.equal(fs.lstatSync(binLink).isSymbolicLink(), true);
+        const viaBinLink = spawnSync(binLink, ['--help'], {
+          cwd: sandbox,
+          encoding: 'utf8',
+          env: { ...process.env, HOME: fakeHome, BULK_HOME: fakeBulkHome },
+        });
+        assert.equal(viaBinLink.status, 0, viaBinLink.stderr);
+        assert.match(viaBinLink.stdout, /bulk —/);
+      }
+
+      // install-manifest.yaml 正确记录
+      const manifest = loadInstallManifest(fakeBulkHome);
+      assert.ok(manifest);
+      assert.equal(manifest.skill_links.length, 2);
+
+      // 3) 在 ZCode 预埋非本工具真实目录与外部软链冲突测试，确认重装幂等且绝不覆盖冲突目录
+      fs.mkdirSync(path.join(fakeHome, '.zcode', 'skills', 'repo-bulk'), { recursive: true });
+      fs.writeFileSync(path.join(fakeHome, '.zcode', 'skills', 'repo-bulk', 'custom.txt'), 'do-not-overwrite');
+
+      const reinst = runInstaller([], { homeDir: fakeHome, bulkHome: fakeBulkHome, pathEnv: customPath });
+      assert.equal(reinst.code, 0, reinst.stderr);
+      assert.match(reinst.stdout, /Codex: 已链接（幂等跳过）/);
+      assert.match(reinst.stdout, /ZCode: 冲突跳过/);
+      assert.match(reinst.stderr, /\[告警\]\[ZCode\].*已跳过保护不覆盖/);
+      assert.equal(
+        fs.readFileSync(path.join(fakeHome, '.zcode', 'skills', 'repo-bulk', 'custom.txt'), 'utf8'),
+        'do-not-overwrite',
+      );
+
+      // 4) PATH bin 同名非本工具可执行文件绝不覆盖
+      const fakeBinConflict = path.join(sandbox, 'conflict-bin');
+      fs.mkdirSync(fakeBinConflict, { recursive: true });
+      const foreignBulk = path.join(fakeBinConflict, 'bulk');
+      fs.writeFileSync(foreignBulk, '#!/bin/sh\necho foreign\n', { mode: 0o755 });
+      const instConflictBin = runInstaller([], {
+        homeDir: fakeHome,
+        bulkHome: fakeBulkHome,
+        pathEnv: fakeBinConflict,
+      });
+      assert.equal(instConflictBin.code, 0);
+      assert.equal(fs.readFileSync(foreignBulk, 'utf8'), '#!/bin/sh\necho foreign\n');
+    } finally {
+      cleanupDir(sandbox);
+    }
+  });
+
+  it('bulk create 建无脚本副本工作区并全局唯一注册、冲突零落盘、list / unregister 与跨目录 -w 生效', () => {
+    const sandbox = createTestSandbox('global-create');
+    try {
+      const fakeHome = path.join(sandbox, 'fake-home');
+      const fakeBulkHome = path.join(fakeHome, '.bulk');
+      const workBase = path.join(sandbox, 'work');
+      const anywhereDir = path.join(sandbox, 'anywhere');
+      fs.mkdirSync(fakeHome, { recursive: true });
+      fs.mkdirSync(workBase, { recursive: true });
+      fs.mkdirSync(anywhereDir, { recursive: true });
+
+      assert.equal(runInstaller(['--no-bin-link'], { homeDir: fakeHome, bulkHome: fakeBulkHome }).code, 0);
+
+      // 1) bulk create ./my-ws
+      const c1 = runInstalledBulk(fakeBulkHome, ['create', './my-ws'], { cwd: workBase, homeDir: fakeHome });
+      assert.equal(c1.code, 0, c1.stderr);
+      const ws1 = path.join(workBase, 'my-ws');
+      assert.ok(fs.existsSync(path.join(ws1, '.bulk', 'config.yaml')));
+      assert.ok(fs.existsSync(path.join(ws1, '.bulk', 'registry.yaml')));
+      assert.ok(fs.existsSync(path.join(ws1, '.bulk', 'hooks', 'post-merge')));
+      assert.ok(fs.existsSync(path.join(ws1, 'docs', 'ARCHITECTURE.md')));
+      assert.ok(fs.existsSync(path.join(ws1, 'AGENTS.md')));
+      assert.ok(fs.existsSync(path.join(ws1, 'CHANGELOG.md')));
+      assert.ok(fs.existsSync(path.join(ws1, '.git')));
+      // 关键不变量：新建工作区绝对不含 .bulk/scripts/
+      assert.equal(fs.existsSync(path.join(ws1, '.bulk', 'scripts')), false);
+
+      // 2) 同名冲突硬失败且零落盘
+      const dupTarget = path.join(sandbox, 'other', 'my-ws');
+      const cDup = runInstalledBulk(fakeBulkHome, ['create', dupTarget], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.equal(cDup.code, 1);
+      assert.match(cDup.stderr, /全局项目集名称 "my-ws" 已存在/);
+      assert.equal(fs.existsSync(dupTarget), false, '冲突创建必须零落盘，不能新建目标目录');
+
+      // 3) 自定义 --name 建第二个工作区
+      const ws2 = path.join(workBase, 'another-dir');
+      const c2 = runInstalledBulk(fakeBulkHome, ['create', ws2, '--name', 'suite-two'], {
+        cwd: anywhereDir,
+        homeDir: fakeHome,
+      });
+      assert.equal(c2.code, 0, c2.stderr);
+
+      // 4) bulk list
+      const list1 = runInstalledBulk(fakeBulkHome, ['list'], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.equal(list1.code, 0);
+      assert.match(list1.stdout, /my-ws/);
+      assert.match(list1.stdout, /suite-two/);
+
+      // 5) 跨目录 -w <全局名> 执行 nav & validate（参数在前或在后均可）
+      const nav1 = runInstalledBulk(fakeBulkHome, ['-w', 'my-ws', 'nav'], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.equal(nav1.code, 0, nav1.stderr);
+      assert.match(nav1.stdout, /分层导航/);
+      const val1 = runInstalledBulk(fakeBulkHome, ['validate', '--workspace', 'my-ws'], {
+        cwd: anywhereDir,
+        homeDir: fakeHome,
+      });
+      assert.equal(val1.code, 0, val1.stderr);
+
+      // 6) 删除 suite-two 磁盘目录后，-w 提示 unregister，list 标注路径缺失
+      fs.rmSync(ws2, { recursive: true, force: true });
+      const missingNav = runInstalledBulk(fakeBulkHome, ['-w', 'suite-two', 'nav'], {
+        cwd: anywhereDir,
+        homeDir: fakeHome,
+      });
+      assert.equal(missingNav.code, 1);
+      assert.match(missingNav.stderr, /bulk unregister suite-two/);
+
+      const list2 = runInstalledBulk(fakeBulkHome, ['list'], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.match(list2.stdout, /suite-two.*路径缺失/);
+
+      // 7) bulk unregister 只删登记，不动磁盘目录
+      const unreg = runInstalledBulk(fakeBulkHome, ['unregister', 'my-ws'], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.equal(unreg.code, 0, unreg.stderr);
+      assert.ok(fs.existsSync(ws1), 'unregister 绝不能删除磁盘工作区目录');
+      assert.equal(loadGlobalWorkspaces(fakeBulkHome).workspaces.some((w) => w.name === 'my-ws'), false);
+    } finally {
+      cleanupDir(sandbox);
+    }
+  });
+
+  it('bulk add 默认 --light、--light/--real 互斥、本机路径有/无 origin 干净克隆且原本地仓零改动', () => {
+    const sandbox = createTestSandbox('add-local-light-real');
+    try {
+      const fakeHome = path.join(sandbox, 'fake-home');
+      const fakeBulkHome = path.join(fakeHome, '.bulk');
+      const anywhereDir = path.join(sandbox, 'anywhere');
+      fs.mkdirSync(fakeHome, { recursive: true });
+      fs.mkdirSync(anywhereDir, { recursive: true });
+
+      assert.equal(runInstaller(['--no-bin-link'], { homeDir: fakeHome, bulkHome: fakeBulkHome }).code, 0);
+      const wsDir = path.join(sandbox, 'my-suite');
+      assert.equal(runInstalledBulk(fakeBulkHome, ['create', wsDir], { cwd: anywhereDir, homeDir: fakeHome }).code, 0);
+
+      // 1) 准备有 origin 的本地工作树（带未提交文件以检验克隆走 origin 且不动原目录）
+      const bareOrigin = createBareRepo(sandbox, 'order-svc', {
+        'CHANGELOG.md': makeChangelogMd({
+          releases: [{ heading: '1.1.0 — 2026-12-20', items: { 新增: ['order api'] } }],
+        }),
+        'engineering-context/dependencies/pay.md': makeDepMd({
+          upstream: 'pay',
+          version: '1.0.0',
+          scope: '外部',
+        }),
+        'src/app.js': 'export const ok = true;\n',
+      });
+      const localWithOrigin = path.join(sandbox, 'dev-repos', 'order-svc');
+      fs.mkdirSync(path.dirname(localWithOrigin), { recursive: true });
+      gitExec(['clone', bareOrigin, localWithOrigin], sandbox);
+      fs.writeFileSync(path.join(localWithOrigin, 'local-untracked.txt'), 'keep-untouched');
+
+      const origStatusBefore = gitExec(['status', '--porcelain'], localWithOrigin);
+      const origExcludePath = path.join(localWithOrigin, '.git', 'info', 'exclude');
+      const origExcludeBefore = fs.existsSync(origExcludePath) ? fs.readFileSync(origExcludePath, 'utf8') : '';
+
+      // 1a) --light --real 互斥报错
+      const mutErr = runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'add', localWithOrigin, '--light', '--real'], {
+        cwd: anywhereDir,
+        homeDir: fakeHome,
+      });
+      assert.equal(mutErr.code, 1);
+      assert.match(mutErr.stderr, /互斥/);
+
+      // 1b) 非 Git 普通目录报错
+      const plainDir = path.join(sandbox, 'plain-folder');
+      fs.mkdirSync(plainDir, { recursive: true });
+      const plainErr = runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'add', plainDir], {
+        cwd: anywhereDir,
+        homeDir: fakeHome,
+      });
+      assert.equal(plainErr.code, 1);
+      assert.match(plainErr.stderr, /不是有效的 Git 仓库/);
+
+      // 1c) 默认（无 --real）add 本机仓 => light: true，提取双文件但不克隆源码、不动原目录
+      const addLightLocal = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'add', localWithOrigin, '--group', 'light-grp', '--id', 'order-light'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(addLightLocal.code, 0, addLightLocal.stderr);
+      const reg1 = loadRegistry(wsDir);
+      const eLight = reg1.repos.find((r) => r.id === 'order-light');
+      assert.equal(eLight?.light, true);
+      assert.equal(eLight?.git_url, bareOrigin);
+      assert.equal(fs.existsSync(path.join(wsDir, 'light-grp', 'order-light', '.git')), false);
+      assert.equal(loadSummary(wsDir).entities['order-light']?.current_version, '1.1.0');
+      // pull 也不会克隆默认轻量实体
+      assert.equal(runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'pull'], { cwd: anywhereDir, homeDir: fakeHome }).code, 0);
+      assert.equal(fs.existsSync(path.join(wsDir, 'light-grp', 'order-light', '.git')), false);
+
+      // 移除轻量化记录，改为 --real 接入
+      assert.equal(
+        runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'remove', 'order-light'], { cwd: anywhereDir, homeDir: fakeHome }).code,
+        0,
+      );
+
+      // 1d) 显式 --real add 有 origin 本机仓 => 优先按 origin 干净克隆，原目录零改动
+      const addRealOrigin = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'add', localWithOrigin, '--group', 'services/core', '--real'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(addRealOrigin.code, 0, addRealOrigin.stderr);
+      const clonedDir = path.join(wsDir, 'services', 'core', 'order-svc');
+      assert.ok(fs.existsSync(path.join(clonedDir, '.git')));
+      assert.ok(fs.existsSync(path.join(clonedDir, 'src', 'app.js')));
+      // 克隆来源为 origin，所以不含原本地目录未追踪文件
+      assert.equal(fs.existsSync(path.join(clonedDir, 'local-untracked.txt')), false);
+      assert.equal(gitExec(['remote', 'get-url', 'origin'], clonedDir).trim(), bareOrigin);
+      assert.equal(fs.lstatSync(path.join(clonedDir, '.bulk')).isSymbolicLink(), true);
+
+      // 验证原本地仓零改动（无 .bulk、无 exclude 改动、git status 完全一致）
+      assert.equal(fs.existsSync(path.join(localWithOrigin, '.bulk')), false);
+      assert.equal(gitExec(['status', '--porcelain'], localWithOrigin), origStatusBefore);
+      assert.equal(fs.existsSync(origExcludePath) ? fs.readFileSync(origExcludePath, 'utf8') : '', origExcludeBefore);
+
+      // 2) 无 origin 的纯本地 Git 仓库 + --real => 从本机路径克隆，原目录零改动
+      const localNoOrigin = path.join(sandbox, 'dev-repos', 'local-only-lib');
+      fs.mkdirSync(localNoOrigin, { recursive: true });
+      gitExec(['init', '--initial-branch=main'], localNoOrigin);
+      fs.writeFileSync(
+        path.join(localNoOrigin, 'CHANGELOG.md'),
+        makeChangelogMd({ releases: [{ heading: '0.3.0 — 2026-12-21', items: { 新增: ['local lib'] } }] }),
+      );
+      fs.writeFileSync(path.join(localNoOrigin, 'lib.js'), 'export const v = 3;\n');
+      gitExec(['add', '-A'], localNoOrigin);
+      gitExec(['commit', '-m', 'init local only'], localNoOrigin);
+
+      const addRealLocalOnly = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'add', localNoOrigin, '--group', 'libs', '--real'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(addRealLocalOnly.code, 0, addRealLocalOnly.stderr);
+      const clonedLocalOnly = path.join(wsDir, 'libs', 'local-only-lib');
+      assert.ok(fs.existsSync(path.join(clonedLocalOnly, '.git')));
+      assert.ok(fs.existsSync(path.join(clonedLocalOnly, 'lib.js')));
+      assert.equal(loadSummary(wsDir).entities['local-only-lib']?.current_version, '0.3.0');
+      assert.equal(fs.existsSync(path.join(localNoOrigin, '.bulk')), false);
+      assert.equal(gitExec(['status', '--porcelain'], localNoOrigin), '');
+    } finally {
+      cleanupDir(sandbox);
+    }
+  });
+
+  it('bulk uninstall 与 install.mjs --uninstall：非交互预览、仅删指向 BULK_HOME 的软链、保留外部软链与所有用户项目集', () => {
+    const sandbox = createTestSandbox('global-uninstall');
+    try {
+      const fakeHome = path.join(sandbox, 'fake-home');
+      const fakeBulkHome = path.join(fakeHome, '.bulk');
+      const fakeLocalBin = path.join(fakeHome, '.local', 'bin');
+      const externalSkill = path.join(sandbox, 'external-repo-bulk-skill');
+      fs.mkdirSync(path.join(fakeHome, '.codex', 'skills', 'other-skill'), { recursive: true });
+      fs.writeFileSync(path.join(fakeHome, '.codex', 'skills', 'other-skill', 'SKILL.md'), '# keep other skill\n');
+      fs.mkdirSync(path.join(fakeHome, '.gemini'), { recursive: true });
+      fs.mkdirSync(path.join(fakeHome, '.zcode', 'skills'), { recursive: true });
+      fs.mkdirSync(externalSkill, { recursive: true });
+      fs.writeFileSync(path.join(externalSkill, 'SKILL.md'), '# external skill\n');
+      fs.symlinkSync(
+        externalSkill,
+        path.join(fakeHome, '.zcode', 'skills', 'repo-bulk'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+      fs.mkdirSync(fakeLocalBin, { recursive: true });
+
+      const customPath = `${fakeLocalBin}${path.delimiter}${process.env.PATH || ''}`;
+      assert.equal(runInstaller([], { homeDir: fakeHome, bulkHome: fakeBulkHome, pathEnv: customPath }).code, 0);
+
+      // 创建一个受登记的用户项目集（卸载绝不能删除！）
+      const userWs = path.join(sandbox, 'precious-workspace');
+      assert.equal(runInstalledBulk(fakeBulkHome, ['create', userWs], { cwd: sandbox, homeDir: fakeHome }).code, 0);
+      writeValidProfile(userWs, 'note', '重要资产');
+
+      // 1) 非交互不传 --yes => 仅预览，零删除
+      const dryNonInteractive = runInstalledBulk(fakeBulkHome, ['uninstall'], { cwd: sandbox, homeDir: fakeHome });
+      assert.equal(dryNonInteractive.code, 0, dryNonInteractive.stderr);
+      assert.match(dryNonInteractive.stdout, /非交互终端未传 --yes/);
+      assert.match(dryNonInteractive.stdout, /precious-workspace/);
+      assert.ok(fs.existsSync(fakeBulkHome));
+
+      // 2) --dry-run => 仅预览，零删除
+      const dryFlag = runInstalledBulk(fakeBulkHome, ['uninstall', '--dry-run'], { cwd: sandbox, homeDir: fakeHome });
+      assert.equal(dryFlag.code, 0);
+      assert.ok(fs.existsSync(fakeBulkHome));
+
+      // 3) bulk uninstall --yes => 仅删指向 fakeBulkHome 的软链与 fakeBulkHome 本体
+      const doUninstall = runInstalledBulk(fakeBulkHome, ['uninstall', '--yes'], { cwd: sandbox, homeDir: fakeHome });
+      assert.equal(doUninstall.code, 0, doUninstall.stderr);
+      assert.equal(fs.existsSync(fakeBulkHome), false, 'BULK_HOME 应已移除');
+      assert.equal(fs.existsSync(path.join(fakeHome, '.codex', 'skills', 'repo-bulk')), false, 'Codex 受管软链应已移除');
+      assert.equal(
+        fs.existsSync(path.join(fakeHome, '.gemini', 'config', 'skills', 'repo-bulk')),
+        false,
+        'Antigravity 受管软链应已移除',
+      );
+      if (process.platform !== 'win32') {
+        assert.equal(fs.existsSync(path.join(fakeLocalBin, 'bulk')), false, 'PATH bin 受管软链应已移除');
+      }
+
+      // 保护边界核验：外部软链、同目录其他技能与用户项目集毫发无损
+      assert.equal(fs.lstatSync(path.join(fakeHome, '.zcode', 'skills', 'repo-bulk')).isSymbolicLink(), true);
+      assert.equal(
+        fs.realpathSync(path.join(fakeHome, '.zcode', 'skills', 'repo-bulk')),
+        fs.realpathSync(externalSkill),
+      );
+      assert.ok(fs.existsSync(path.join(fakeHome, '.codex', 'skills', 'other-skill', 'SKILL.md')));
+      assert.ok(fs.existsSync(path.join(userWs, '.bulk', 'config.yaml')));
+      assert.ok(fs.existsSync(path.join(userWs, '.bulk', 'repos', 'note', 'profile.md')));
+
+      // 4) 重装后验证 install.mjs --uninstall --yes 等效可用
+      assert.equal(runInstaller(['--no-bin-link'], { homeDir: fakeHome, bulkHome: fakeBulkHome }).code, 0);
+      assert.ok(fs.existsSync(fakeBulkHome));
+      const viaInstaller = runInstaller(['--uninstall', '--yes'], { homeDir: fakeHome, bulkHome: fakeBulkHome });
+      assert.equal(viaInstaller.code, 0, viaInstaller.stderr);
+      assert.equal(fs.existsSync(fakeBulkHome), false);
+      assert.ok(fs.existsSync(path.join(userWs, '.bulk', 'config.yaml')));
+    } finally {
+      cleanupDir(sandbox);
+    }
+  });
+});

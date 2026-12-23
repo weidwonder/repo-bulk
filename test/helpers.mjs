@@ -5,9 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const WORKTREE_ROOT = path.resolve(__dirname, '..', '..');
+export const WORKTREE_ROOT = path.resolve(__dirname, '..');
 export const TMP_ROOT = path.join(WORKTREE_ROOT, '.tmp');
-export const BULK_SCRIPT_SRC = path.join(WORKTREE_ROOT, '.bulk', 'scripts');
+export const BULK_CLI_ENTRY = path.join(WORKTREE_ROOT, 'cli', 'bulk.mjs');
+export const INSTALLER_ENTRY = path.join(WORKTREE_ROOT, 'install.mjs');
 
 export function gitExec(args, cwd, extraEnv = {}) {
   return execFileSync('git', args, {
@@ -49,7 +50,6 @@ export function createWorkspace(sandboxDir, {
   const wsDir = path.join(sandboxDir, 'workspace');
   fs.mkdirSync(path.join(wsDir, '.bulk', 'repos'), { recursive: true });
   fs.mkdirSync(path.join(wsDir, 'docs'), { recursive: true });
-  fs.cpSync(BULK_SCRIPT_SRC, path.join(wsDir, '.bulk', 'scripts'), { recursive: true });
 
   const allowYaml = allowlist.length === 0
     ? '[]'
@@ -142,13 +142,17 @@ export function commitToBare(sandboxDir, bareDir, branch, files, message = 'upda
   fs.rmSync(workDir, { recursive: true, force: true });
 }
 
-export function runCli(wsDir, args, { cwd = wsDir } = {}) {
-  const script = path.join(wsDir, '.bulk', 'scripts', 'bulk.mjs');
-  const res = spawnSync(process.execPath, [script, ...args], {
+export function runCli(wsDir, args, { cwd = wsDir, extraEnv = {} } = {}) {
+  const res = spawnSync(process.execPath, [BULK_CLI_ENTRY, ...args], {
     cwd,
     encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' },
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_ASKPASS: '',
+      ...extraEnv,
+    },
   });
   return {
     code: res.status ?? 1,
