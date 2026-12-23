@@ -667,33 +667,24 @@ function findSafePathBinCandidate(userHome, binDir, pathEnv) {
 }
 
 function renderPosixBinWrapper() {
-  return `#!/usr/bin/env node
-'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
-const { pathToFileURL } = require('node:url');
-
-const realSelf = fs.realpathSync(__filename);
-const installRoot = path.resolve(path.dirname(realSelf), '..');
-if (!process.env.BULK_HOME) {
-  process.env.BULK_HOME = installRoot;
-}
-const entry = path.join(installRoot, 'app', 'cli', 'bulk.mjs');
-import(pathToFileURL(entry).href)
-  .then((mod) => {
-    if (typeof mod.runCliMain === 'function') {
-      return mod.runCliMain();
-    }
-  })
-  .catch((err) => {
-    console.error(\`执行异常：\${err && err.stack ? err.stack : err}\`);
-    process.exit(1);
-  });
+  return `#!/bin/sh
+set -eu
+SOURCE="$0"
+while [ -L "$SOURCE" ]; do
+  DIR="$(CDPATH= cd -P -- "$(dirname -- "$SOURCE")" && pwd)"
+  TARGET="$(readlink -- "$SOURCE")"
+  case "$TARGET" in
+    /*) SOURCE="$TARGET" ;;
+    *) SOURCE="$DIR/$TARGET" ;;
+  esac
+done
+BIN_DIR="$(CDPATH= cd -P -- "$(dirname -- "$SOURCE")" && pwd)"
+exec node "$BIN_DIR/../app/cli/bin-entry.mjs" "$@"
 `;
 }
 
 function renderWinCmdWrapper() {
-  return '@echo off\r\n(goto) 2>nul & node "%~dp0bulk" %*\r\n';
+  return '@echo off\r\n(goto) 2>nul & node "%~dp0..\\app\\cli\\bin-entry.mjs" %*\r\n';
 }
 
 /**
