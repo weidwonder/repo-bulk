@@ -9,7 +9,7 @@ authority_refs:
   - 'repo_bulk 嵌套仓库组、保留名、全局唯一实体 ID 与跨组移动保护规则'
   - 'repo_bulk 极简双文件提取（engineering-context/dependencies/*.md 顶层与 CHANGELOG.md）与双层脱敏状态隔离（.bulk/summary.yaml vs .bulk/.local/state.yaml）'
   - 'repo_bulk 核心引擎子命令：group / remove / archive / unarchive / pull / push / refresh / validate / nav / export-deps-draft（全局安装与 add 默认轻量修订见 2026-12-22-repo-bulk-global-cli-eng-spec.md；本机路径默认 --light 软链修订见 2026-12-23-light-local-symlink-lean-change-spec.md）'
-  - 'repo_bulk/AGENTS.md 集群多 Agent 三档组织（L1/L2/L3）、轻量上下行交接与跨仓合并闸原则'
+  - '集群多 Agent 三档组织（L1/L2/L3）、轻量上下行交接与跨仓合并闸原则（已单一归口至 skills/repo-bulk/references/collaboration.md，修订见 2026-12-23-slim-workspace-agents-md-lean-change-spec.md）'
 ---
 
 # repo_bulk_技术 Spec — 大系统级多仓库元工作区核心引擎
@@ -19,7 +19,7 @@ authority_refs:
 
 ## 0. 阅读导引
 
-- **一句话目的**：将 `repo_bulk` 建成零外部依赖（Node.js ≥20）、零内置 AI、仅使用 YAML/Markdown（无追踪态 JSON）的纯程序化大系统多仓库元工作区，覆盖设计优先架构治理、嵌套仓库组、极简双文件提取、按权限安全批量同步、确定性校验门控触发器与分层 Agent 导航，并在 `AGENTS.md` 固化集群多 Agent 协作原则。
+- **一句话目的**：将 `repo_bulk` 建成零外部依赖（Node.js ≥20）、零内置 AI、仅使用 YAML/Markdown（无追踪态 JSON）的纯程序化大系统多仓库元工作区，覆盖设计优先架构治理、嵌套仓库组、极简双文件提取、按权限安全批量同步、确定性校验门控触发器与分层 Agent 导航，并在 `skills/repo-bulk/` 固化集群多 Agent 协作原则。
 - **端到端场景**：
   1. 架构师在 `repo_bulk` 编写 `docs/ARCHITECTURE.md`（含预期项目间依赖表），创建嵌套组 `skills/common/`，精准 `add` 子项目 A（声明依赖作用域内项目 B），B 经白名单校验自动级联引入至根层；A/B 仅提取 `engineering-context/dependencies/*.md`（顶层）与 `CHANGELOG.md`，并在 `.bulk/repos/` 生成 ≤5K 集中定位卡。
   2. 仅拥有 5 个项目中 3 个权限的开发者首次 `pull`：3 个有权限实体原地克隆，2 个无权限实体非交互跳过留空壳且仅写本机 `.bulk/.local/state.yaml`（绝不覆写共享 `.bulk/summary.yaml`），轻量实体仅刷新元信息；后续批量 `push` 先预检含本地校验状态列，校验失败/受保护分支/脏工作区/非目标分支全部安全跳过。
@@ -55,7 +55,7 @@ authority_refs:
 
 - **本仓库做什么**：
   1. 复刻 `dw-system` 文档目录体系与 `engineering-context/`（`docs/REQUIREMENTS.md`、`docs/ARCHITECTURE.md` 含固定表头预期项目间依赖表、`docs/TODO.md`、`docs/index.md`、`docs/index-archive.md`、`CHANGELOG.md`、`engineering-context/` 卡片与登记表），更新 `.gitignore` 允许全部元仓库受控项并排除 `.worktrees/`、`.tmp/`、`.bulk/.local/`。
-  2. 更新 `AGENTS.md`：注入 `dw-workflow` 标记块（`collaboration="solo" merge-gate="direct" worktree-dir="./.worktrees/"`）与顶部提示块，完整陈述 L1/L2/L3 多 Agent 分级协作原则、轻量上下行交接格式、禁止横向 Launch 与跨仓合并闸。
+  2. 更新 `AGENTS.md`：注入 `dw-workflow` 标记块（`collaboration="solo" merge-gate="direct" worktree-dir="./.worktrees/"`）与顶部提示块，声明本仓定位并指向 `skills/repo-bulk/`（完整 L1/L2/L3 多 Agent 协作原则、上下行交接格式与跨仓合并闸单一归口于 `skills/repo-bulk/references/collaboration.md`）。
   3. 彻底重构核心引擎至 `cli/`（零第三方依赖 Node.js ≥20 ESM，经 `install.mjs` 全局安装为 `bulk`），实现核心子命令：`group`、`add`、`remove`、`archive`、`unarchive`、`pull`、`push`、`refresh`、`validate`、`nav`、`export-deps-draft`（`create`/`list`/`unregister`/`uninstall` 与 `add` 默认 `--light`/`--real` 修订见 `./2026-12-22-repo-bulk-global-cli-eng-spec.md`）。
   4. 删除被取代的旧命令（`scan`、`hydrate`、`checkout`、`sync`、`locate`、`impact`、`doctor`）、`.bulk/repos/<id>/synced/` 与 `.bulk/relations/`，更新 `.bulk/hooks/post-merge` 指向全局 `bulk refresh --quiet`。
   5. 提供 `ci-templates/` 三平台（GitHub Actions / GitLab CI / Codeup Flow）定时刷新与可选子仓门控模板。
@@ -79,7 +79,7 @@ authority_refs:
 | 编号 | 需求 |
 |---|---|
 | FR-001 | `repo_bulk` MUST 复刻 `dw-system` 文档目录结构（`docs/REQUIREMENTS.md`、`docs/ARCHITECTURE.md`、`docs/TODO.md`、`docs/index.md`、`docs/index-archive.md`、`CHANGELOG.md`、`engineering-context/`），其中 `docs/ARCHITECTURE.md` MUST 含固定表头「预期项目间依赖表」 |
-| FR-002 | `repo_bulk/AGENTS.md` MUST 包含 `dw-workflow` 标记块与完整的 L1/L2/L3 集群多 Agent 协作原则、项目固有专家直接 Launch 原则、轻量上下行交接格式、不横向互启约束及跨仓合并闸 |
+| FR-002 | `repo_bulk/AGENTS.md` MUST 包含 `dw-workflow` 标记块与指向 `skills/repo-bulk/` 的指针；完整的 L1/L2/L3 集群多 Agent 协作原则、项目固有专家独立会话原则、轻量上下行交接格式、不横向互启约束及跨仓合并闸 MUST 单一归口在 `skills/repo-bulk/references/collaboration.md`（修订见 `2026-12-23-slim-workspace-agents-md-lean-change-spec.md`） |
 | FR-003 | 子项目定位卡 MUST 集中保存于 `.bulk/repos/<id>/profile.md`（不写入子项目仓内），MUST 含固定 `- 一句话定位：` 字段且全文字符数 ≤5,000（含标点空白） |
 | FR-004 | `group` 命令 MUST 支持任意深度嵌套逻辑组（`create` / `list` / `move`），强制顶层保留名校验（所有 `.` 开头项及 `docs`/`engineering-context`/`AGENTS.md`/`README.md`/`GEMINI.md`/`CHANGELOG.md`）、禁止 `..`/绝对路径/源码目录内嵌组/同级重名 |
 | FR-005 | `group move` 遇到实仓目标实体存在未提交改动或活跃开发 worktree 时 MUST 阻止移动；移动成功 MUST 保持实体 ID、定位卡与依赖不变，实仓自动同步子仓 `.bulk` 软链相对深度；本机软链实体仅移动软链本身，不阻断原目录工作态、不向原目录写 `.bulk` |
@@ -278,7 +278,7 @@ Invariant 4: 非交互 git 执行永不卡死、绝不绕过权限
 |---|---|---|
 | AC-001 | §0 阅读导引齐全 | — |
 | AC-002 | `repo_bulk` 完整具备 `dw-system` 风格 `docs/` 与 `engineering-context/`，`docs/ARCHITECTURE.md` 含固定预期依赖表，`.gitignore` 与保留名对齐 | FR-001 |
-| AC-003 | `repo_bulk/AGENTS.md` 含 `dw-workflow` 标记块与完整 L1/L2/L3 原则、交接约定及跨仓合并闸 | FR-002 |
+| AC-003 | `repo_bulk/AGENTS.md` 含 `dw-workflow` 标记块与指向 `skills/repo-bulk/` 的指针；完整 L1/L2/L3 原则、交接约定及跨仓合并闸单一归口于 `skills/repo-bulk/references/collaboration.md`（修订见 `2026-12-23-slim-workspace-agents-md-lean-change-spec.md`） | FR-002 |
 | AC-004 | 定位卡集中存 `.bulk/repos/<id>/profile.md`，程序化校验 `一句话定位` 与 ≤5,000 字符硬闸 | FR-003 |
 | AC-005 | `group` 支持任意嵌套组、保留名与路径防穿越校验、`group move` 脏/worktree 阻止及移动后 ID/定位卡/软链深度保持一致 | FR-004, FR-005 |
 | AC-006 | `add` / `remove` / `archive` / `unarchive` 覆盖凭据拒绝、SSH/HTTPS 去重、分身分支 `/` 转 `-`、全局 ID 唯一、轻量模式、白名单 fail-closed 级联、循环终止、无权限空壳、重 `add` 接管与归档重激活 | FR-006, FR-007, FR-008, FR-009 |

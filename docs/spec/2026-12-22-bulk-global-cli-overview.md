@@ -5,7 +5,7 @@ archived: ''
 last_confirmed: '2026-12-23'
 authority_refs:
   - 'bulk 全局安装形态（~/.bulk/{app,bin,skills,workspaces.yaml,install-manifest.yaml}）与 Codex / Antigravity / ZCode 自动软链发现边界'
-  - '全局项目集创建（bulk create）、全局唯一名称注册表与 -w/--workspace <名|路径> 跨目录定位契约'
+  - '全局项目集创建（bulk create）、全局唯一名称注册表与 -w/--workspace <名|路径> 跨目录定位契约（AGENTS.md 精简与协作归口修订见 2026-12-23-slim-workspace-agents-md-lean-change-spec.md）'
   - 'bulk add 默认 --light、显式 --real 与本机路径输入解析契约（本机路径默认 --light 软链修订见 2026-12-23-light-local-symlink-lean-change-spec.md）'
   - 'dw-system 跨仓触发入口升级为全局 bulk 命令与自动单仓降级契约'
 ---
@@ -95,7 +95,7 @@ flowchart TD
 |---|---|---|---|---|
 | `repo_bulk/install.mjs` 与 `cli/lib/global.mjs` | `~/.bulk/` 全局安装与卸载、宿主工具检测与技能软链管理、`~/.bulk/workspaces.yaml` 读写与名称唯一校验 | 用户项目集业务内容、宿主工具内部其他技能 | `node ./install.mjs`、`bulk uninstall`、`bulk create/list/unregister` | `~/.bulk/` 布局、宿主软链、全局注册表 |
 | `repo_bulk/cli/` | 全部 `bulk` 子命令、双文件提取、安全同步、纯程序化校验与分层导航 | AI 推理、外部 Agent 启动 | 全局 `bulk` 命令 | 工作区变更、脱敏摘要、确定性退出码 |
-| `repo_bulk/skills/repo-bulk/` | 面向 AI Agent 的 `bulk` 使用流程、命令参考、异常处理与失败驱动安装指导 | 单仓内部开发流程（归 `dw-workflow`） | 宿主工具自动加载技能 | Agent 规范使用 `bulk` 工作区 |
+| `repo_bulk/skills/repo-bulk/` | 面向 AI Agent 的 `bulk` 使用流程、命令参考、L1/L2/L3 多仓协作原则与安全红线、异常处理与失败驱动安装指导 | 单仓内部开发流程（归 `dw-workflow`） | 宿主工具自动加载技能 | Agent 规范使用 `bulk` 工作区 |
 | `dw-system` 跨仓触发入口 | 单仓 `dw-workflow`/`dw-code-facts` 调用全局 `bulk` 的规范与单仓降级口径 | `bulk` CLI 具体实现 | 兼容取舍确认门、上游升级流程 | 调用 `bulk validate` 或自动降级单仓 |
 
 ## 8. 已定决策（locked-in）
@@ -150,7 +150,7 @@ flowchart TD
 | `repo_bulk` 原 `.bulk/scripts/` 与 `.bulk/test/` | 会 | `engineering-context/cards/` 与 `probe-set.md` 引用旧路径会失准 | 否 | 迁至 `cli/` 与 `test/`，旧路径入替换清单与卡片陷阱项，同步刷卡与 `ARCHITECTURE.md` |
 | `repo_bulk` 零 `.json` 追踪态红线 | 会 | 新增 `package.json` 会违反既有测试与红线 | 否 | 不建 `package.json`，用纯 Node `install.mjs` 落盘 `~/.bulk/bin/bulk` |
 | `dw-system` `test/change-awareness.test.mjs` & `single-home.test.mjs` & `doc-budgets.test.mjs` | 会 | 旧测试断言 `.bulk/scripts/bulk.mjs` 字串会判红 | 否 | 同步更新 `change-awareness.test.mjs` 断言为全局 `bulk` 与 `.bulk/config.yaml` 探测 |
-| `skill-principle` 3.x 安装原则 | 会 | 新技能无 `references/install.md` 或无失败驱动读取条件会被 S 轴拦下 | 否 | 严格按 `skill-principle` B1–B5 建 `skills/repo-bulk/`（`SKILL.md` + `references/commands.md` + `references/install.md`） |
+| `skill-principle` 3.x 安装原则 | 会 | 新技能无 `references/install.md` 或无失败驱动读取条件会被 S 轴拦下 | 否 | 严格按 `skill-principle` B1–B5 建 `skills/repo-bulk/`（`SKILL.md` + `references/commands.md` + `references/collaboration.md` + `references/install.md`） |
 
 **B. 需求逐条覆盖矩阵**：
 

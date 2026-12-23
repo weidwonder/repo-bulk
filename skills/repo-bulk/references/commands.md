@@ -35,7 +35,7 @@ bulk [-w <全局项目集名|路径>] [--timeout <秒>] <子命令> [参数] [�
 
 | 命令 | 行为与关键选项 |
 |---|---|
-| `bulk create [./]<目录> [--name <全局名>]` | 先校验全局名合法（`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`）且在 `~/.bulk/workspaces.yaml` 中唯一（冲突硬失败、零落盘）；创建标准项目集工作区（含 `.gitignore`、`AGENTS.md`、`docs/`、`CHANGELOG.md`、`.bulk/` 元数据与 `post-merge` hook，由全局 `bulk` 驱动），按需 `git init -b main` 并写入全局注册表 |
+| `bulk create [./]<目录> [--name <全局名>]` | 先校验全局名合法（`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`）且在 `~/.bulk/workspaces.yaml` 中唯一（冲突硬失败、零落盘）；创建标准项目集工作区（含 `.gitignore`、仅声明项目集并承载项目全局记忆的 `AGENTS.md`、`docs/`、`CHANGELOG.md`、`.bulk/` 元数据与 `post-merge` hook，由全局 `bulk` 驱动），按需 `git init -b main` 并写入全局注册表 |
 | `bulk list` | 列出 `~/.bulk/workspaces.yaml` 中所有已注册项目集的名称、路径、磁盘存在状态及实体数（活跃/总计） |
 | `bulk unregister <全局名>` | 仅从 `~/.bulk/workspaces.yaml` 删除登记记录，绝不删除磁盘上的项目集目录 |
 | `bulk uninstall [--home <目录>] [--yes \| -y] [--dry-run]` | 预览或执行安全卸载：非交互终端未传 `--yes` 或传入 `--dry-run` 仅输出卸载计划并退出 0；确认后仅删除经 `lstatSync` 核验且目标位于 `$BULK_HOME` 内的受管软链，再删除 `$BULK_HOME`，绝不删除用户项目集目录及其他技能（并拒绝删除根目录、用户主目录或含已注册项目集的目录） |
@@ -44,7 +44,7 @@ bulk [-w <全局项目集名|路径>] [--timeout <秒>] <子命令> [参数] [�
 
 ## 逻辑仓库组管理
 
-顶层目录除保留项（`.` 开头、`docs`、`engineering-context`、`AGENTS.md`、`README.md`、`GEMINI.md`、`CHANGELOG.md`）外，目录即逻辑仓库组，支持任意深度嵌套。
+顶层目录除保留项外即逻辑仓库组，支持任意深度嵌套（保留项清单见 [多仓协作原则、目录布局与安全红线](collaboration.md)）。
 
 | 命令 | 说明 |
 |---|---|

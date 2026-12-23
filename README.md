@@ -185,7 +185,7 @@ bulk nav createOrder             # 按关键词检索实体、组或接口名
 | 路径 | 用途 |
 |---|---|
 | `docs/ARCHITECTURE.md` | 设计优先大系统架构与固定表头「预期项目间依赖表」 |
-| `AGENTS.md` | 项目集操作顺序与 L1/L2/L3 多 Agent 协作原则 |
+| `AGENTS.md` | 声明本目录为 `repo_bulk` 项目集（指向 `repo-bulk` 技能）并承载本项目的全局记忆 |
 | `.bulk/config.yaml` | 项目集配置（`cascade_allowlist`、`protected_branches`、`sync`） |
 | `.bulk/registry.yaml` | 已登记子项目列表 |
 | `.bulk/repos/<id>/profile.md` | 子项目集中定位卡（强校验含一句话定位且 ≤5,000 字符） |

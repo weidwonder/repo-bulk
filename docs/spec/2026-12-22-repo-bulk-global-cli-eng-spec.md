@@ -5,10 +5,10 @@ archived: ''
 last_confirmed: '2026-12-23'
 authority_refs:
   - 'repo_bulk 全局安装器（install.mjs → ~/.bulk/{app,bin,skills,workspaces.yaml,install-manifest.yaml}）与 Codex / Antigravity / ZCode 自动软链安装规则'
-  - 'bulk create / list / unregister 全局项目集注册表与名称唯一性校验规则'
+  - 'bulk create / list / unregister 全局项目集注册表与名称唯一性校验规则（AGENTS.md 精简为项目集声明与全局记忆修订见 2026-12-23-slim-workspace-agents-md-lean-change-spec.md）'
   - 'bulk add 本机项目路径/Git 地址统一入口、默认 --light 与显式 --real（本机仓优先按 origin 干净克隆）契约（本机路径默认 --light 软链修订见 2026-12-23-light-local-symlink-lean-change-spec.md）'
   - 'bulk uninstall 安全卸载契约（仅清理 ~/.bulk/ 与指向 ~/.bulk/ 的软链，不删用户项目集目录）'
-  - 'skills/repo-bulk/ 指导 Agent 使用 bulk 工作区的技能包与仓库根 README.md 用法说明'
+  - 'skills/repo-bulk/ 指导 Agent 使用 bulk 工作区的技能包与仓库根 README.md 用法说明（含 references/collaboration.md 归口修订见 2026-12-23-slim-workspace-agents-md-lean-change-spec.md）'
 ---
 
 # repo_bulk_技术 Spec — 全局命令行、项目集注册表、Agent 技能与卸载
@@ -59,7 +59,7 @@ authority_refs:
      - `findWorkspaceRoot` 改为向上查找 `.bulk/config.yaml`（适配无 `.bulk/scripts/` 的新建工作区）；
      - `add` 支持本机项目路径或 Git 地址、默认 `--light`、显式 `--real`（与 `--light` 互斥）、本机路径优先按 `origin` 干净克隆进项目集、不改原目录；
      - 更新 `post-merge` hook 为调用全局 `bulk refresh --quiet`（带 `~/.bulk/bin/bulk` 兜底）。
-  4. 按 `skill-principle` 建设路径新建 `skills/repo-bulk/`（`SKILL.md`、`references/commands.md`、`references/install.md`），提供清晰触发 description、工作流、案例、异常处理与失败驱动安装说明。
+  4. 按 `skill-principle` 建设路径维护 `skills/repo-bulk/`（`SKILL.md`、`references/commands.md`、`references/collaboration.md`、`references/install.md`），提供清晰触发 description、工作流、L1/L2/L3 多仓协作原则与权限安全红线、案例、异常处理与失败驱动安装说明。
   5. 新增仓库根 `README.md`（快速安装、建集、纳管、日常同步、校验门控、跨目录使用、卸载与排错）。
   6. 同步更新 `AGENTS.md`、`docs/ARCHITECTURE.md`、`docs/REQUIREMENTS.md`、`engineering-context/` 卡片与 `probe-set.md`、`CHANGELOG.md` `## 未发布`，并编写覆盖全部新增与既有功能的全量测试套件。
 - **不做什么**：
@@ -80,12 +80,12 @@ authority_refs:
 |---|---|
 | FR-001 | 提供零依赖全局安装器 `install.mjs`，将 CLI 运行时安装到 `$BULK_HOME/app/`（默认 `~/.bulk/app/`）、在 `$BULK_HOME/bin/` 生成可执行入口 `bulk`（及 Windows `bulk.cmd`）、将 `skills/repo-bulk/` 复制到 `$BULK_HOME/skills/repo-bulk/`，写入 `install-manifest.yaml`；并在存在可写且未冲突的用户 PATH bin 目录时可选软链 `bulk`（绝不覆盖其他工具的同名 `bulk`），否则打印 PATH 配置指引 |
 | FR-002 | 安装器在 `$BULK_HOME/skills/repo-bulk/` 就绪后 MUST 自动检测本机 Codex（`~/.codex`）、Antigravity（`~/.gemini` 或 `~/.gemini/config`）、ZCode（`~/.zcode`）是否存在，对已安装的工具自动在对应用户级技能目录创建指向 `$BULK_HOME/skills/repo-bulk` 的目录软链（Windows 使用 junction）；已指向本目标幂等跳过，已存在非本工具目录或外部软链告警跳过绝不覆盖，未安装工具跳过 |
-| FR-003 | 新增 `bulk create [./]<项目集仓库> [--name <全局名>]`：校验全局项目集名称合法且与 `$BULK_HOME/workspaces.yaml` 无冲突（冲突硬失败、零落盘）；创建不含 `.bulk/scripts/` 副本的标准 `repo_bulk` 工作区（含 `.gitignore`、`AGENTS.md`、`docs/`、`CHANGELOG.md`、`.bulk/` 元数据与调用全局 `bulk` 的 `post-merge` hook，按需 `git init -b main`）并写入全局注册表 |
+| FR-003 | 新增 `bulk create [./]<项目集仓库> [--name <全局名>]`：校验全局项目集名称合法且与 `$BULK_HOME/workspaces.yaml` 无冲突（冲突硬失败、零落盘）；创建不含 `.bulk/scripts/` 副本的标准 `repo_bulk` 工作区（含 `.gitignore`、极简声明与项目全局记忆骨架 `AGENTS.md`、`docs/`、`CHANGELOG.md`、`.bulk/` 元数据与调用全局 `bulk` 的 `post-merge` hook，按需 `git init -b main`）并写入全局注册表 |
 | FR-004 | 新增全局注册表管理命令 `bulk list`（列全部已登记项目集名、路径、状态）与 `bulk unregister <名称>`（仅注销全局登记，不动磁盘目录）；全局支持 `-w <名称\|路径>` / `--workspace <名称\|路径>`：优先按全局注册名解析路径，未传时从 cwd 向上探测 `.bulk/config.yaml` |
 | FR-005 | 升级 `bulk add <项目本机路径\|项目git地址> [--branch <分支>] [--light \| --real] [--group <组>] [--id <ID>] [--transitional] [--no-cascade]`：默认启用 `--light`（远端 URL 与本地裸仓仅提取双文件留空壳；本机 Git 工作树路径创建指向原目录的零侵入目录软链并本地提取双文件，重复传本机路径可将已有空壳就地升级为软链）；`--light` 与 `--real` 同传报错拒绝；传入本机 Git 仓库路径时自动读取其 `origin`（无远端则取本机路径）与目标分支且绝不改动原目录 |
 | FR-006 | `bulk add ... --real` MUST 将实体标记为非轻量并立即拉取实体仓库到项目集目录：输入为本机路径且存在 `origin` 时优先按 `origin` 干净克隆进项目集（无远端时从本机路径克隆），输入为 Git 地址时按该地址克隆，均不触碰原本地目录并正确挂载 `.bulk` 软链与 `.git/info/exclude`；既有 `pull --materialize --entity <id>` 仍可将轻量实体转为真实仓 |
 | FR-007 | 新增全局卸载能力（`bulk uninstall [--yes] [--dry-run]` 与 `node ./install.mjs --uninstall [--yes] [--dry-run]`）：非交互无 `--yes` 或 `--dry-run` 仅打印卸载清单安全退出；确认后仅删除经 `lstatSync` 核验且指向 `$BULK_HOME/` 内部的宿主技能软链与 bin 软链，再移除 `$BULK_HOME/`，绝不删除用户项目集目录及其他技能 |
-| FR-008 | 按 `skill-principle` 新建 `skills/repo-bulk/`（`SKILL.md`、`references/commands.md`、`references/install.md`），含合规 frontmatter（`name: repo-bulk`、`metadata.version`、含 what/when/排除子句的 `description`）、工作流、案例、异常处理与失败驱动安装说明 |
+| FR-008 | 按 `skill-principle` 维护 `skills/repo-bulk/`（`SKILL.md`、`references/commands.md`、`references/collaboration.md`、`references/install.md`），含合规 frontmatter（`name: repo-bulk`、`metadata.version`、含 what/when/排除子句的 `description`）、工作流、L1/L2/L3 多仓协作与安全红线、案例、异常处理与失败驱动安装说明 |
 | FR-009 | 仓库根新增面向人类的 `README.md` 完整用法说明；同步更新 `AGENTS.md`、`docs/`、`engineering-context/` 卡片与探针集、`ci-templates/`、`CHANGELOG.md` `## 未发布`（含不兼容变更说明），并保持零 `.json` 追踪文件、替换清单 100% 核销与全量测试通过 |
 
 ## 2. 数据模型 / 数据结构

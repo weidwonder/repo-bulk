@@ -2,114 +2,19 @@
 > **本项目采用 dw-workflow 开发流程**：接到开发、改代码或写文档的任务，动手前 MUST 先加载 `dw-workflow` skill 并按它的路由走，MUST NOT 凭印象直接开干。本项目的流程字段与常驻规则在本文的 `dw-workflow` 标记块里。
 <!-- dw-workflow:hint:end -->
 
-# AGENTS.md — 大系统级多仓库元工作区（repo_bulk）
+# AGENTS.md — repo_bulk
 
-本目录是大系统级多仓库元工作区 `repo_bulk`：
+> **本项目是 `repo_bulk` 全局命令行与元工作区规范的源码仓库（同时本身也是一个 `repo_bulk` 工作区）**：涉及 `bulk` 命令操作、分层导航、跨仓校验或 L1/L2/L3 多仓协作原则时，请直接加载 `repo-bulk` 技能（权威源位于 [`skills/repo-bulk/`](./skills/repo-bulk/SKILL.md)），本文件不重复展开 `bulk` 使用教程。
+>
+> - **架构与模块分层**：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
+> - **需求与文档索引**：[docs/REQUIREMENTS.md](./docs/REQUIREMENTS.md)、[docs/index.md](./docs/index.md)
+> - **Agent 技能权威源**：[SKILL.md](./skills/repo-bulk/SKILL.md)（[命令参考](./skills/repo-bulk/references/commands.md)、[多仓协作原则、目录布局与安全红线](./skills/repo-bulk/references/collaboration.md)、[跨平台安装与卸载](./skills/repo-bulk/references/install.md)）
 
-- **设计优先架构文档**：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)（含固定表头的「预期项目间依赖表」，可内嵌 Mermaid 图）陈述整体大系统架构、嵌套仓库组规划与预期依赖关系。
-- **嵌套仓库组与子项目目录**：顶层除保留项外，目录即逻辑仓库组，支持任意深度嵌套（如 `skills/common/<repo>`、`services/core/<repo>`）；子项目目录分为真实源码仓、无权限/轻量空壳（两者内部挂载隐藏软链 `.bulk`，仅写入子仓 `.git/info/exclude`，绝不污染 `.gitignore`）以及本机软链实体（直连原本地目录，对原目录零写入）。
-- **集中管理元信息**：[`.bulk/`](./.bulk/) 保存配置（`config.yaml`）、登记表（`registry.yaml`）、子项目集中定位卡（`repos/<id>/profile.md`，单卡 ≤5,000 字符）与共享脱敏摘要（`summary.yaml` 与 `STATUS.md`，禁止手工编辑）。全局命令行源码位于 [`cli/`](./cli/)，安装/卸载器为 [`install.mjs`](./install.mjs)，随附 Agent 技能位于 [`skills/repo-bulk/`](./skills/repo-bulk/)（零依赖 Node.js ≥20，零内置 AI，零追踪态 JSON）。
+## 项目全局记忆与工程红线
 
-## 给 Agent 的操作顺序
-
-1. **先读全局设计架构与分层导航索引**：
-   - 读 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) 了解顶层架构与预期项目间依赖表；
-   - 运行 `bulk nav` 获取极简全局总索引（按嵌套组展示一句话定位、当前版本、扇入/扇出、漂移/异常标记及上次刷新时间与来源）。
-2. **按需下钻 1～2 跳明细与集中定位卡**：
-   - 运行 `bulk nav <实体ID|组路径|特性关键词>` 获取完整定位卡（≤5K）、1～2 跳上下游依赖与最近变更摘要，不一次性全量读取所有子仓源码。
-3. **跨仓校验与影响面反查**：
-   - 架构与规范校验：`bulk validate [--group <组>] [--strict]`
-   - 上游 Spec 兼容取舍反查全部下游：`bulk validate --upstream-impact <上游实体ID>`
-   - 下游升级 5 步程序化侦测：`bulk validate --check-upgrade <下游实体ID> --upstream <上游实体ID> [--target <版本|未发布>]`
-   - 禁止手工编辑 `.bulk/summary.yaml`、`.bulk/STATUS.md` 及 `.bulk/.local/state.yaml`；它们由 `bulk refresh` / `bulk pull` 自动派生。
-
-## 常用命令（全局 `bulk` CLI，零依赖 Node.js ≥20）
-
-```bash
-# 全局安装与项目集注册表管理（任意目录可用；跨目录通过 -w <全局名|路径> 指定工作区）
-node ./install.mjs [--dry-run] [--no-bin-link]
-bulk create [./]<项目集目录> [--name <全局名>]
-bulk list
-bulk unregister <全局名>
-bulk uninstall [--yes] [--dry-run]
-
-# 逻辑仓库组管理（支持任意深度嵌套）
-bulk group create <组路径>
-bulk group list
-bulk group move <实体ID> <目标组路径|/>
-
-# 精准纳管与生命周期（默认 --light：远端 URL 留空壳，本机路径建零侵入软链且可将已有空壳升级为软链；加 --real 立即克隆独立实仓；绝不做全盘目录扫描）
-bulk add <本机路径|git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light | --real] [--transitional] [--no-cascade] [--source <local|ci>] [--timeout <秒>]
-bulk remove <实体ID>
-bulk archive <实体ID>
-bulk unarchive <实体ID>
-
-# 按权限安全批量同步与刷新
-bulk pull [--group <组>] [--entity <ID>] [--materialize] [--timeout <秒>] [--source <local|ci>]
-bulk push [--group <组>] [--entity <ID>] [--yes] [--force-invalid] [--timeout <秒>]
-bulk refresh [--group <组>] [--source <local|ci>] [--quiet] [--timeout <秒>]
-
-# 纯程序化校验、门控、触发器与草稿导出（任意目录或子仓 CI 可传 -w/--workspace <全局名|路径>）
-bulk validate [--group <组>] [--entity <ID>] [--strict]
-bulk validate --check-merge <目录|实体ID> [--base <ref>]
-bulk validate --check-release <目录|实体ID>
-bulk validate --check-upgrade <下游目录|实体ID> --upstream <上游实体ID> [--target <版本|未发布>]
-bulk validate --upstream-impact <上游实体ID>
-bulk export-deps-draft [--group <组>]
-
-# Agent 分层导航
-bulk nav [实体ID|组路径|特性关键词] [--group <组>]
-```
-
-## 集群多 Agent 分级协作原则
-
-> 本节仅陈述协作与组织原则，依托 Antigravity、Codex 等宿主工具既有的启动方式与内置子代理限制；`repo_bulk` 自身严格为纯程序化工具，不包含外部 Agent 启动器或自定义熔断/限流运行时。
-
-### 1. 三档组织分级
-
-| 档位 | 适用场景 | 组织与层次原则 |
-|---|---|---|
-| **L1 · 简单单项目** | 单仓库单模块常规研发与修复 | 直接在目标子项目目录运行单仓 Agent，沿用宿主自带的 **1 层**子代理机制与该仓 `dw-system` 夹具 |
-| **L2 · 复杂项目** | 复杂单仓多模块或单一仓库组内紧密协同任务 | 当宿主工具自身原生支持更深子代理嵌套时，原则上最多放宽至 **2 层**；若宿主仅支持 1 层则保持 1 层，不自建启动器绕过宿主限制 |
-| **L3 · 集群总控模式** | 跨越多个独立子项目的架构调整、跨服务需求、上游破坏性升级与多仓联调 | `repo_bulk` 根目录始终由**集群总控 Agent** 把握大局（仅负责全局架构理解、任务拆解、上下游边界协调与最终合并编排；集群侧只读调研/汇总可派发总控自有子代理）；落到具体子项目内部开发时，以**该子项目目录为根直接 Launch 独立宿主 Agent**（如 Antigravity、Codex）作为项目固有专家 |
-
-### 2. 项目固有专家与边界约束
-
-- **直接 Launch，加载专属上下文**：落到子项目编码、单仓设计或单仓评审任务时，以该子项目目录为工作区根直接 Launch 独立宿主 Agent，使其自动加载子项目自身的 `AGENTS.md`、`engineering-context/` 卡片与 `dw-system` 流程，并沿用宿主内置子代理深度与安全限制。
-- **总控不越界改业务源码**：集群总控 Agent 维护 `repo_bulk` 顶层架构、定位卡、分组与跨仓协调，不越过子项目边界直接大改多个子项目内部业务代码。
-- **严禁横向互启**：子项目专家 Agent 仅对自己所在仓库负责，**MUST NOT 横向直接 Launch 其他子项目的专家 Agent**；发现需要上游或下游配合时，按下方上行回报格式交回集群总控 Agent 统一调度。
-
-### 3. 轻量上下行交接格式
-
-**总控 → 子项目专家（下行任务包）**：
-
-```markdown
-- 目标与验收：<本仓要达成的业务目标与可验证结果>
-- 所属跨仓任务：<任务标识 / 是否开启跨仓合并闸（是/否）>
-- 相关上下游路径：<上游/下游实体 ID、工作区相对路径、锁定版本或契约文档路径>
-- 边界与约束：<本仓禁止越界修改的外部契约或必须保留的兼容窗口>
-```
-
-**子项目专家 → 总控（上行回报包）**：
-
-```markdown
-- 交付状态：<已完成 / 阻塞需跨仓配合>
-- 分支与评审结论：<任务分支与 worktree 路径（或 Draft PR 链接）、代码评审门结果、测试结果>
-- 契约与 CHANGELOG 变更：<新增/变更/不兼容接口清单及目标版本>
-- 需跨仓配合项：<需要哪个关联子项目配合什么改动，或「无」>
-```
-
-### 4. 跨仓合并闸（提供方先于消费方）
-
-- 当总控 Agent 显式标注本次任务为**跨仓协同任务**时，各子项目专家在完成单仓开发、测试与单仓代码评审门（P0/P1 清零）后，**MUST 停留在各自任务分支 / worktree（`merge-gate="direct"`）或 Draft PR（`merge-gate="pr"`）**，不得抢先合并进主分支。
-- 待全部关联子项目均回报就绪且跨仓契约校验（`validate` / `--check-upgrade`）通过后，由**集群总控 Agent 按「提供方先于消费方」的拓扑顺序**统一放行各子项目合并与收尾。
-
-## 权限与安全红线
-
-- 全部 Git 网络与读写操作强制非交互运行（`GIT_TERMINAL_PROMPT=0`、`GIT_ASKPASS=""`、`GCM_INTERACTIVE=never`、`ssh -o BatchMode=yes`）；无权限子项目自动跳过并保留空壳，绝不阻断其余实体。
-- 严禁含明文账号/密码/Token 的仓库地址进入登记表或依赖声明；自动级联白名单（`.bulk/config.yaml` 中 `cascade_allowlist`）为空时恒 fail-closed 拒绝自动级联。
-- 共享 `.bulk/summary.yaml` 与 `.bulk/STATUS.md` 对所有子项目统一不存储源码正文与内部调用点（`文件:行`）；本机无权限状态与本机软链路径（`local_link`）仅写入 `.bulk/.local/state.yaml`，绝不覆写共享摘要。
-- 本仓库追踪态文件不使用 `.json`（配置与状态统一 YAML，文档统一 Markdown），运行时零第三方 npm 依赖。
+- **仓库布局**：全局安装/卸载器在 [`install.mjs`](./install.mjs)，CLI 源码在 [`cli/`](./cli/)，技能源在 [`skills/repo-bulk/`](./skills/repo-bulk/)，CI 模板在 [`ci-templates/`](./ci-templates/)，测试套件在 [`test/`](./test/)，集中元数据在 [`.bulk/`](./.bulk/)。
+- **核心工程红线**：零第三方 npm 依赖（Node.js ≥20 + Git CLI）；全仓追踪态不使用 `.json`（配置与状态统一 YAML，文档统一 Markdown）；零内置 AI、零外置 Agent 启动器；本机软链实体对原本地目录严格零写入；禁止手工编辑 `.bulk/summary.yaml`、`.bulk/STATUS.md` 与 `.bulk/.local/state.yaml`。
+- **常用本地验证**：全量测试 `node --test test/*.test.mjs`；卡片校验 `ctx lint-cards` 与 `ctx probe`；全局重装 `node ./install.mjs`。
 
 <!-- dw-workflow:start -->
 > **本项目采用 dw-workflow**

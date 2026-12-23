@@ -26,7 +26,7 @@ sourceOfTruth: true
 
 ### 2. 全局项目集创建、唯一名称注册表与跨目录寻址（`create` / `list` / `unregister` / `-w`）
 
-- `bulk create [./]<项目集目录> [--name <全局名>]` 在写入任何目录前校验全局名称合法且在 `$BULK_HOME/workspaces.yaml` 中全局唯一（冲突硬失败、零落盘）；创建不含 `.bulk/scripts/` 脚本副本的标准项目集工作区（含 `.gitignore`、`AGENTS.md`、`docs/`、`CHANGELOG.md`、`.bulk/` 元数据与调用全局 `bulk` 的 `post-merge` hook，按需 `git init -b main`）并写入全局注册表。
+- `bulk create [./]<项目集目录> [--name <全局名>]` 在写入任何目录前校验全局名称合法且在 `$BULK_HOME/workspaces.yaml` 中全局唯一（冲突硬失败、零落盘）；创建不含 `.bulk/scripts/` 脚本副本的标准项目集工作区（含 `.gitignore`、精简声明并承载项目全局记忆的 `AGENTS.md`、`docs/`、`CHANGELOG.md`、`.bulk/` 元数据与调用全局 `bulk` 的 `post-merge` hook，按需 `git init -b main`）并写入全局注册表。
 - `bulk list` 列出全部已登记项目集名称、本地路径、磁盘存在状态与实体数；`bulk unregister <全局名>` 仅注销登记，绝不删除磁盘目录。
 - 全局支持 `-w <名|路径>` / `--workspace <名|路径>`（子命令前后均可），优先精确匹配全局项目集名，其次按路径解析；未传时从当前目录向上查找 `.bulk/config.yaml`。
 
@@ -67,5 +67,5 @@ sourceOfTruth: true
 ### 8. 分层 Agent 导航、Agent 技能包、人类使用说明与 CI 模板
 
 - `nav` 提供 Layer 1 极简全局总索引与 Layer 2 按需 1～2 跳明细和完整定位卡，所有导航与校验输出均标明上次刷新时间与来源（`local` / `ci`）。
-- `skills/repo-bulk/` 按 `skill-principle` 提供面向 AI Agent 的操作指引、命令参数参考与失败驱动跨平台安装文档。
-- 仓库根 `README.md` 提供面向人类的安装、建集、纳管、同步、校验、跨目录使用与安全卸载完整说明；`AGENTS.md` 固化 L1/L2/L3 多 Agent 协作原则与跨仓合并闸；`ci-templates/` 提供 GitHub Actions、GitLab CI 与 Codeup Flow 模板。
+- `skills/repo-bulk/` 按 `skill-principle` 提供面向 AI Agent 的操作指引、命令参数参考（`references/commands.md`）、L1/L2/L3 多仓协作原则与权限安全红线（`references/collaboration.md`）以及失败驱动跨平台安装文档（`references/install.md`）。
+- 仓库根 `README.md` 提供面向人类的安装、建集、纳管、同步、校验、跨目录使用与安全卸载完整说明；项目集 `AGENTS.md` 仅声明其为 `repo_bulk` 工作区（指向 `repo-bulk` 技能与 `docs/ARCHITECTURE.md`）并承载该项目集的全局记忆；`ci-templates/` 提供 GitHub Actions、GitLab CI 与 Codeup Flow 模板。

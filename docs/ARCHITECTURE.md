@@ -17,7 +17,7 @@ authority_refs:
 flowchart TD
     INST["全局安装/卸载器<br/>install.mjs → ~/.bulk/{app,bin,skills}"] --> CLI["全局纯程序化 CLI<br/>cli/bulk.mjs (~/.bulk/bin/bulk)"]
     INST --> SK["随附 Agent 技能<br/>skills/repo-bulk/ → Codex/Antigravity/ZCode"]
-    ARCH["设计真相源层<br/>docs/ARCHITECTURE.md + AGENTS.md"] --> CLI
+    ARCH["设计真相源与项目全局记忆<br/>docs/ARCHITECTURE.md + AGENTS.md"] --> CLI
     META["集中元数据层 + 全局注册表<br/>~/.bulk/workspaces.yaml + .bulk/{config,registry}.yaml"] --> CLI
     CLI -->|"仅提取顶层 dependencies/*.md + CHANGELOG.md"| CHILD["嵌套仓库组与子项目目录"]
     CLI --> SUM["共享脱敏摘要<br/>.bulk/summary.yaml + .bulk/STATUS.md"]
@@ -40,7 +40,7 @@ flowchart TD
 | `cli/lib/sync.mjs` | `group`、`add`（本机路径/Git 地址、默认 `--light`、显式 `--real` 立即克隆、白名单 fail-closed 级联）、`remove`、`archive`/`unarchive`、按权限并发 `pull`/`push`/`refresh` |
 | `cli/lib/validate.mjs` | 全量/严格校验、设计 vs 现实架构漂移、`export-deps-draft`、合入前/发版门、下游 5 步升级侦测与上游 Spec 反查 |
 | `cli/lib/nav.mjs` | Agent 分层导航（Layer 1 按组总索引与 Layer 2 1～2 跳上下游明细及定位卡） |
-| `skills/repo-bulk/` | 面向 AI Agent 的 `repo-bulk` 技能包（入口 `skills/repo-bulk/SKILL.md`、命令参考 `skills/repo-bulk/references/commands.md`、安装文档 `skills/repo-bulk/references/install.md`） |
+| `skills/repo-bulk/` | 面向 AI Agent 的 `repo-bulk` 技能包（入口 `skills/repo-bulk/SKILL.md`、命令参考 `skills/repo-bulk/references/commands.md`、多仓协作原则与安全红线 `skills/repo-bulk/references/collaboration.md`、安装文档 `skills/repo-bulk/references/install.md`） |
 
 ## 嵌套仓库组规划
 

@@ -8,6 +8,7 @@
 
 - `bulk` CLI 分发与工作区脚本布局 —— 旧：每个项目集目录内嵌 `.bulk/scripts/bulk.mjs` 本地脚本副本并通过 `node .bulk/scripts/bulk.mjs` 调用；新：工具源码迁至本仓根 `cli/` 并经 `node ./install.mjs` 全局安装至 `~/.bulk/{app,bin,skills}`，`bulk create` 生成的项目集不再包含 `.bulk/scripts/`，统一由全局 `bulk`（及 `~/.bulk/bin/bulk` 兜底）驱动；迁移：运行 `node ./install.mjs` 全局安装，改用 `bulk <命令>`，`.bulk/hooks/post-merge` 与 `ci-templates/` 已同步切换。
 - `bulk add` 默认模式 —— 旧：未传 `--light` 时默认登记为非轻量实体（后续 `pull` 拉取完整源码）；新：默认启用 `--light`（远端 URL 与本地裸仓仅提取双文件留空壳；本机 Git 工作树路径直接创建指向原目录的零侵入目录软链并本地提取双文件，不写 `.bulk` 或 `.git/info/exclude`，软链路径记入 `.bulk/.local/state.yaml`），需显式传 `--real` 才标记为非轻量并立即克隆独立实仓（`--light` 与 `--real` 互斥报错）；迁移：需要独立克隆完整源码时在 `bulk add` 中显式追加 `--real`，或对已登记实体执行 `bulk pull --entity <ID> --materialize`。
+- `bulk create` 生成的 `AGENTS.md` 模板 —— 旧：在新建项目集根生成约 100 行含完整 `bulk` 操作顺序、命令表、L1/L2/L3 协作细则与安全红线的 `AGENTS.md`；新：`AGENTS.md` 仅声明本目录为 `repo_bulk` 项目集并指向 `repo-bulk` 技能与 `docs/ARCHITECTURE.md`，主体留白为「项目全局记忆」，完整多仓协作原则与安全红线单一归口至 `skills/repo-bulk/references/collaboration.md`；迁移：已有项目集按需精简其根 `AGENTS.md`，不影响 `.bulk/` 元数据。
 - `bulk.mjs` 命令集 —— 旧：试验版 8 条命令（`hydrate`、`scan`、`checkout`、`sync`、`locate`、`impact`、`doctor`）、`.bulk/relations/` 手写关系表与 `.bulk/repos/<id>/synced/` 原文镜像；新：重构为 `group` / `add` / `remove` / `archive` / `unarchive` / `pull` / `push` / `refresh` / `validate` / `nav` / `export-deps-draft`、设计优先 `docs/ARCHITECTURE.md` 预期依赖表与脱敏 `.bulk/summary.yaml`；迁移：改用新子命令并运行 `bulk refresh` 重建摘要与软链。
 
 ### 新增
@@ -15,9 +16,8 @@
 - 新增零依赖全局安装与卸载器 `install.mjs` 与 `cli/lib/global.mjs`：统一安装 CLI、跨平台入口（`~/.bulk/bin/bulk` 与 Windows `bulk.cmd`）与技能源至 `$BULK_HOME`（默认 `~/.bulk/`），自动探测本机 Codex / Antigravity / ZCode 安全创建技能软链（存在非本工具冲突时跳过绝不覆盖），支持 `--dry-run`、`--no-bin-link` 与安全卸载 `bulk uninstall`。
 - 新增全局项目集管理命令 `bulk create [./]<目录> [--name <全局名>]`、`bulk list`、`bulk unregister <全局名>` 与全局唯一名称注册表 `~/.bulk/workspaces.yaml`，全命令支持跨目录 `-w` / `--workspace <全局名|路径>` 定位。
 - `bulk add` 新增本机 Git 仓库路径输入支持（只读读取 `origin` 与当前分支、绝不改动原目录）与显式 `--real` 立即克隆模式（优先按 `origin` 干净克隆进项目集，无远端时从本机路径克隆）。
-- 按 `skill-principle` 新增面向 AI Agent 的 `skills/repo-bulk/` 技能包（`SKILL.md`、`references/commands.md`、`references/install.md`）及仓库根面向人类的完整 `README.md` 用法说明。
-- 复刻 `dw-system` 文档体系与代码事实层（`docs/ARCHITECTURE.md` 固定表头预期项目间依赖表、`docs/REQUIREMENTS.md`、`docs/TODO.md`、`docs/index.md`、`engineering-context/`）。
-- `AGENTS.md` 新增 `dw-workflow` 标记块与 L1/L2/L3 集群多 Agent 协作原则、轻量上下行交接格式及跨仓合并闸。
+- 按 `skill-principle` 新增面向 AI Agent 的 `skills/repo-bulk/` 技能包（`SKILL.md`、`references/commands.md`、`references/collaboration.md`、`references/install.md`，承载全部 `bulk` 操作指引、L1/L2/L3 集群多 Agent 协作原则、轻量上下行交接格式、跨仓合并闸与权限安全红线）及仓库根面向人类的完整 `README.md` 用法说明。
+- 复刻 `dw-system` 文档体系与代码事实层（`docs/ARCHITECTURE.md` 固定表头预期项目间依赖表、`docs/REQUIREMENTS.md`、`docs/TODO.md`、`docs/index.md`、`engineering-context/`），仓库根 `AGENTS.md` 注入 `dw-workflow` 标记块并指向 `skills/repo-bulk/`。
 - 新增任意深度嵌套仓库组管理（`group create/list/move`，含脏工作区与活跃 worktree 移动保护）及保留名防穿越校验。
 - 新增精准纳管与生命周期命令（`add` 凭据拦截、SSH/HTTPS 去重、同仓多分支分身、`--light`/`--real`、白名单 fail-closed 自动级联、循环终止、本地接管，`remove`、`archive`、`unarchive`）。
 - 新增极简双文件定向提取（顶层 `engineering-context/dependencies/*.md` 与 `CHANGELOG.md`）及双层脱敏状态隔离（`.bulk/summary.yaml` vs `.bulk/.local/state.yaml`）。

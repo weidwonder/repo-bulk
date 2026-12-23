@@ -45,7 +45,7 @@ authority_refs:
 
 - **目标**：
   1. `dw-system` 取消默认忽略 `/docs/` 与 `/engineering-context/`，扩展 `engineering-context/dependencies/*.md` 可选跨仓字段、补充 `0.x` SemVer 升位口径，并在 `确认门.md` 增加可选 `repo_bulk` 跨仓下游反查触发入口（无 `repo_bulk` 时优雅降级）。
-  2. `repo_bulk` 复刻 `dw-system` 文档体系（含设计优先 `docs/ARCHITECTURE.md` 固定预期依赖表），重构 `cli/bulk.mjs`（经 `install.mjs` 全局安装为 `bulk`）为零依赖纯程序化工具，完整落地 `group` / `add` / `remove` / `archive` / `unarchive` / `pull` / `push` / `refresh` / `validate` / `nav` / `export-deps-draft` 及 `ci-templates/` 三平台 CI 模板，并在 `AGENTS.md` 固化 L1/L2/L3 集群多 Agent 协作原则。
+  2. `repo_bulk` 复刻 `dw-system` 文档体系（含设计优先 `docs/ARCHITECTURE.md` 固定预期依赖表），重构 `cli/bulk.mjs`（经 `install.mjs` 全局安装为 `bulk`）为零依赖纯程序化工具，完整落地 `group` / `add` / `remove` / `archive` / `unarchive` / `pull` / `push` / `refresh` / `validate` / `nav` / `export-deps-draft` 及 `ci-templates/` 三平台 CI 模板，并在 `skills/repo-bulk/` 固化 L1/L2/L3 集群多 Agent 协作原则（修订见 `2026-12-23-slim-workspace-agents-md-lean-change-spec.md`）。
 - **非目标**（与目标逐条对称）：
   1. 不改动 `dw-system` 的 `ctx` 单目录模型、`lint-cards` 基线规则、依赖仓事实卡子目录路径、`direct` 模式禁 AI 定版本号规则，不破坏任何未接入 `repo_bulk` 的独立单仓。
   2. 不在 `repo_bulk` 内嵌任何 AI/LLM 调用、不生成网页架构图、不造外部 Agent 启动器、不把定位卡写入子项目、不做全盘 `scan`、不接三平台 OpenAPI 查分支保护。
@@ -66,7 +66,7 @@ flowchart TD
     end
 
     subgraph RB["repo_bulk (消费方 · 后合并)"]
-        R1["设计真相源层: docs/ARCHITECTURE.md (预期依赖表) + AGENTS.md (L1/L2/L3 原则)"]
+        R1["设计真相源与技能层: docs/ARCHITECTURE.md (预期依赖表) + skills/repo-bulk/ (L1/L2/L3 原则)"]
         R2["集中元数据层: .bulk/config.yaml + registry.yaml + repos/<id>/profile.md (≤5K)"]
         R3["纯程序化引擎 (cli/bulk.mjs · 全局 bulk 命令, 零依赖 Node ≥20):<br/>group / add / remove / pull / push / refresh / validate / nav / export-deps-draft"]
         R4["双层隔离状态: 共享脱敏 .bulk/summary.yaml & STATUS.md vs 本机 .bulk/.local/state.yaml"]
@@ -92,7 +92,7 @@ flowchart TD
 | 仓库/模块 | 改造分类 | 改动范围（只圈范围，不展开实现） | owner |
 |---|---|---|---|
 | `dw-system` | 🔧 修改 | `install.mjs` 默认 `docs-in-git=yes`；`dw-code-facts` §10.1/§10.2 + `dependency.md` + `commands.js` stub；`dw-workflow/references/确认门.md`；文档/卡片/CHANGELOG/测试 | weidwonder |
-| `repo_bulk` | 🔧 重构 + 🆕 新增 | 复刻 `dw-system` `docs/` 与 `engineering-context/`；`AGENTS.md`（workflow 块 + L1/L2/L3 原则）；重构 `cli/` 实现全量 PRD 命令与校验引擎；删除旧 `relations/` 与旧命令；新增 `ci-templates/` 与 `test/` 全量测试套件 | weidwonder |
+| `repo_bulk` | 🔧 重构 + 🆕 新增 | 复刻 `dw-system` `docs/` 与 `engineering-context/`；`AGENTS.md`（workflow 块与 `skills/repo-bulk/` 指针；完整 L1/L2/L3 原则归口 `skills/repo-bulk/references/collaboration.md`）；重构 `cli/` 实现全量 PRD 命令与校验引擎；删除旧 `relations/` 与旧命令；新增 `ci-templates/` 与 `test/` 全量测试套件 | weidwonder |
 
 > **不变的服务边界**：`dw-system` 的 `ctx` 解析与 `lint-cards` 基线模型、依赖仓事实卡路径、Triage/worktree/review-gate 核心机制、`direct` 模式禁 AI 定版本号均保持不变；未接入 `repo_bulk` 的独立单仓行为零破坏。
 
@@ -112,7 +112,7 @@ flowchart TD
 | D1 设计优先 Markdown 架构 | 用 `repo_bulk/docs/ARCHITECTURE.md`（固定预期依赖表）替代生成式网页架构图 | `repo_bulk` 文档与 `validate`/`export-deps-draft` |
 | D2 集中定位卡归属 | 定位描述集中存在 `.bulk/repos/<id>/profile.md`（≤5K 字符含一句话定位），不写进子项目仓内 | `repo_bulk` `add`/`validate`/`nav` |
 | D3 保留依赖路径 + 改安装器默认入库 | 依赖声明继续留在 `engineering-context/dependencies/*.md`（仅提取顶层），`dw-system/install.mjs` 默认 `docs-in-git=yes` | `dw-system/install.mjs`、`dw-code-facts`、`repo_bulk` 提取器 |
-| D4 纯程序化零 AI 零启动器 | `repo_bulk` 零内置 AI、不造启动器运行时，仅在 `AGENTS.md` 陈述 L1/L2/L3 与跨仓合并闸原则 | `repo_bulk/AGENTS.md`、`cli/` |
+| D4 纯程序化零 AI 零启动器 | `repo_bulk` 零内置 AI、不造启动器运行时，仅在 `skills/repo-bulk/references/collaboration.md` 陈述 L1/L2/L3 与跨仓合并闸原则（`AGENTS.md` 仅声明项目集并承载全局记忆） | `skills/repo-bulk/`、`cli/` |
 | D5 共享摘要统一脱敏 + 本机权限态分离 | `.bulk/summary.yaml` 统一不存源码与内部调用点路径，本机 `no_access` 仅记 `.bulk/.local/state.yaml` 绝不覆写共享摘要 | `repo_bulk` `pull`/`refresh`/`validate`/`nav` |
 | D6 合并顺序 | 先验证并合入提供方 `dw-system`，再验证并合入消费方 `repo_bulk` | 两个仓库完成门 |
 
@@ -177,7 +177,7 @@ sequenceDiagram
 | 子 spec | 覆盖 | 状态 |
 |---|---|---|
 | `dw-system/docs/spec/2026-12-22-dw-system-repo-bulk-compat-eng-spec.md` | `dw-system` 安装器默认值、依赖/CHANGELOG 契约、Spec 兼容门触发点与测试 | 已编写 |
-| `repo_bulk/docs/spec/2026-12-22-repo-bulk-core-eng-spec.md` | `repo_bulk` 文档体系、`AGENTS.md` 原则、CLI 全量命令、校验引擎、CI 模板与测试 | 已编写 |
+| `repo_bulk/docs/spec/2026-12-22-repo-bulk-core-eng-spec.md` | `repo_bulk` 文档体系、`AGENTS.md` 与 `skills/repo-bulk/` 协作原则、CLI 全量命令、校验引擎、CI 模板与测试 | 已编写 |
 
 ## 14. 定稿核查小表（A/B 两道核查）
 
