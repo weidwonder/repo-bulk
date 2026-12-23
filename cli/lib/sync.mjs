@@ -24,12 +24,14 @@ import { resolveUserHome } from './global.mjs';
 import { parseAgentsMergeGate, parseDependencyFile } from './parsers.mjs';
 import {
   askYesNo,
+  ensureEntityLocalSymlink,
   ensureGitExcludeBulk,
   ensureStubAndBulkLink,
   entityAbsDir,
   entityRelDir,
   filterEntitiesByScope,
   isEntityMaterialized,
+  isEntitySymlink,
   isReservedTopName,
   loadConfig,
   loadLocalState,
@@ -38,6 +40,7 @@ import {
   mapWithConcurrency,
   profilePath,
   removeBulkLinkIfPresent,
+  removeDirSymlink,
   saveLocalState,
   saveRegistry,
   saveSummary,
@@ -189,8 +192,9 @@ export async function moveEntityToGroup(workspaceRoot, entityId, rawTargetGroup)
 
   const srcDir = entityAbsDir(workspaceRoot, entity);
   const destDir = path.join(workspaceRoot, ...destRel.split('/'));
+  const isLink = isEntitySymlink(workspaceRoot, entity);
 
-  if (isEntityMaterialized(workspaceRoot, entity)) {
+  if (!isLink && isEntityMaterialized(workspaceRoot, entity)) {
     const info = await getLocalRepoInfo(srcDir);
     if (info.dirty) {
       return {
@@ -207,7 +211,16 @@ export async function moveEntityToGroup(workspaceRoot, entityId, rawTargetGroup)
     }
   }
 
-  if (fs.existsSync(destDir)) {
+  let destStat = null;
+  try {
+    destStat = fs.lstatSync(destDir);
+  } catch {
+    destStat = null;
+  }
+  if (destStat) {
+    if (destStat.isSymbolicLink()) {
+      return { ok: false, error: `目标路径已存在软链：${destRel}` };
+    }
     const entries = fs.readdirSync(destDir).filter((n) => n !== '.bulk');
     if (entries.length > 0) {
       return { ok: false, error: `目标目录已存在且非空：${destRel}` };
@@ -215,7 +228,10 @@ export async function moveEntityToGroup(workspaceRoot, entityId, rawTargetGroup)
     fs.rmSync(destDir, { recursive: true, force: true });
   }
 
-  if (fs.existsSync(srcDir)) {
+  if (isLink) {
+    fs.mkdirSync(path.dirname(destDir), { recursive: true });
+    fs.renameSync(srcDir, destDir);
+  } else if (fs.existsSync(srcDir)) {
     removeBulkLinkIfPresent(srcDir);
     fs.mkdirSync(path.dirname(destDir), { recursive: true });
     fs.renameSync(srcDir, destDir);
@@ -460,6 +476,24 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
         warnings.push(`[已归档] 实体 ${existing.id}（${normUrl} @ ${branch}）处于归档状态，保持归档；如需恢复请执行 unarchive ${existing.id}`);
         return { ok: true, entity: existing, alreadyExists: true };
       }
+      if (!isCascade && light && localSourceDir) {
+        if (!isEntityMaterialized(workspaceRoot, existing) || isEntitySymlink(workspaceRoot, existing)) {
+          const linkRes = ensureEntityLocalSymlink(workspaceRoot, existing, localSourceDir);
+          if (!linkRes.ok) {
+            return { ok: false, error: linkRes.error };
+          }
+          const absLocal = path.resolve(localSourceDir);
+          const localState = loadLocalState(workspaceRoot);
+          localState.entities[existing.id] = {
+            ...(localState.entities[existing.id] || {}),
+            local_link: absLocal,
+            checked_at: new Date().toISOString(),
+          };
+          saveLocalState(workspaceRoot, localState);
+          warnings.push(`[已软链本机目录] ${existing.id} -> ${absLocal}（原目录零侵入）`);
+          return { ok: true, entity: existing, alreadyExists: true, upgradedLink: true };
+        }
+      }
       if (!isCascade) {
         warnings.push(`[幂等跳过] 实体已存在：${existing.id}（${normUrl} @ ${branch}）`);
       }
@@ -546,11 +580,32 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
 
     registry.repos.push(newEntity);
     saveRegistry(workspaceRoot, registry);
-    ensureStubAndBulkLink(workspaceRoot, newEntity);
-    writeProfileSkeleton(workspaceRoot, newEntity);
-    added.push({ ...newEntity, tookOver, isCascade });
 
-    if (!tookOver && remoteAccessStatus === 'no_access') {
+    let isLocalSymlinked = false;
+    if (!tookOver && newEntity.light && localSourceDir) {
+      const linkRes = ensureEntityLocalSymlink(workspaceRoot, newEntity, localSourceDir);
+      if (!linkRes.ok) {
+        registry.repos.pop();
+        saveRegistry(workspaceRoot, registry);
+        return { ok: false, error: linkRes.error };
+      }
+      isLocalSymlinked = true;
+      const absLocal = path.resolve(localSourceDir);
+      const localState = loadLocalState(workspaceRoot);
+      localState.entities[newEntity.id] = {
+        ...(localState.entities[newEntity.id] || {}),
+        local_link: absLocal,
+        checked_at: new Date().toISOString(),
+      };
+      saveLocalState(workspaceRoot, localState);
+    } else {
+      ensureStubAndBulkLink(workspaceRoot, newEntity);
+    }
+
+    writeProfileSkeleton(workspaceRoot, newEntity);
+    added.push({ ...newEntity, tookOver, isCascade, localSymlinked: isLocalSymlinked });
+
+    if (!tookOver && !isLocalSymlinked && remoteAccessStatus === 'no_access') {
       const localState = loadLocalState(workspaceRoot);
       localState.entities[newEntity.id] = {
         access: 'no_access',
@@ -708,6 +763,7 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
     ok: true,
     entity: primary.entity,
     alreadyExists: Boolean(primary.alreadyExists),
+    upgradedLink: Boolean(primary.upgradedLink),
     added,
     warnings,
   };
@@ -743,8 +799,15 @@ export function removeEntity(workspaceRoot, entityId) {
   fs.rmSync(repoMetaDir, { recursive: true, force: true });
 
   const dir = entityAbsDir(workspaceRoot, entity);
-  if (fs.existsSync(dir)) {
+  const isLink = isEntitySymlink(workspaceRoot, entity);
+  let preservedDir = null;
+  let removedSymlink = null;
+  if (isLink) {
+    removeDirSymlink(dir);
+    removedSymlink = entityRelDir(entity);
+  } else if (fs.existsSync(dir)) {
     removeBulkLinkIfPresent(dir);
+    preservedDir = entityRelDir(entity);
   }
 
   delete summary.entities[entityId];
@@ -759,7 +822,8 @@ export function removeEntity(workspaceRoot, entityId) {
   return {
     ok: true,
     id: entityId,
-    preservedDir: fs.existsSync(dir) ? entityRelDir(entity) : null,
+    preservedDir,
+    removedSymlink,
     activeDependents,
     warnings,
   };
@@ -831,16 +895,35 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
       };
     }
 
+    const dir = entityAbsDir(workspaceRoot, entity);
+    const isLink = isEntitySymlink(workspaceRoot, entity);
+
     if (entity.light && !opts.materialize) {
       ensureStubAndBulkLink(workspaceRoot, entity);
       return {
-        reportItem: { id: entity.id, group: entity.group || '/', action: 'light_refreshed', reason: '轻量模式（仅刷元信息）' },
+        reportItem: {
+          id: entity.id,
+          group: entity.group || '/',
+          action: 'light_refreshed',
+          reason: isLink ? '轻量模式（本机软链，仅刷元信息）' : '轻量模式（仅刷元信息）',
+        },
         needsRefresh: true,
       };
     }
 
-    const dir = entityAbsDir(workspaceRoot, entity);
-    if (!isEntityMaterialized(workspaceRoot, entity)) {
+    if (isLink && !opts.materialize) {
+      return {
+        reportItem: {
+          id: entity.id,
+          group: entity.group || '/',
+          action: 'skipped_symlink',
+          reason: '本机软链模式（跳过拉取保护原目录，加 --materialize 可克隆独立实仓）',
+        },
+        needsRefresh: true,
+      };
+    }
+
+    if (isLink || !isEntityMaterialized(workspaceRoot, entity)) {
       const probe = await lsRemoteHead(entity.git_url, entity.branch, { timeoutMs });
       if (!probe.ok) {
         ensureStubAndBulkLink(workspaceRoot, entity);
@@ -850,6 +933,7 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
             : probe.status === 'timeout'
               ? 'skipped_timeout'
               : 'skipped_error';
+        const prevLink = isLink ? localState.entities[entity.id]?.local_link : undefined;
         return {
           reportItem: {
             id: entity.id,
@@ -857,11 +941,18 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
             action,
             reason: probe.status === 'no_access' ? '无权限（保留空壳与已有摘要）' : probe.error || probe.status,
           },
-          localStateUpdate: { access: probe.status, checked_at: new Date().toISOString(), error: probe.error },
+          localStateUpdate: {
+            ...(prevLink ? { local_link: prevLink } : {}),
+            access: probe.status,
+            checked_at: new Date().toISOString(),
+            error: probe.error,
+          },
         };
       }
 
-      if (fs.existsSync(dir)) {
+      if (isLink) {
+        removeDirSymlink(dir);
+      } else if (fs.existsSync(dir)) {
         removeBulkLinkIfPresent(dir);
         const rest = fs.readdirSync(dir);
         if (rest.length === 0) {
@@ -903,6 +994,7 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
         reportItem: { id: entity.id, group: entity.group || '/', action: 'cloned', reason: `已克隆 ${entity.branch}` },
         needsRefresh: true,
         clearLight: Boolean(entity.light && opts.materialize),
+        clearLocalLink: isLink,
       };
     }
 
@@ -1000,6 +1092,9 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
     if (out.localStateUpdate) {
       localState.entities[entity.id] = out.localStateUpdate;
     }
+    if (out.clearLocalLink && localState.entities[entity.id]) {
+      delete localState.entities[entity.id].local_link;
+    }
     if (out.clearLight) {
       entity.light = false;
       registryDirty = true;
@@ -1070,6 +1165,10 @@ export async function pushWorkspace(workspaceRoot, opts = {}) {
 
     if (entity.archived) {
       precheck.push({ id: entity.id, branch: entity.branch, ahead: 0, validationStatus: vStatus, eligible: false, skipReason: '已归档' });
+      continue;
+    }
+    if (entity.light || isEntitySymlink(workspaceRoot, entity)) {
+      precheck.push({ id: entity.id, branch: entity.branch, ahead: 0, validationStatus: vStatus, eligible: false, skipReason: '轻量模式（软链/空壳，不执行批量推送）' });
       continue;
     }
     if (!isEntityMaterialized(workspaceRoot, entity)) {

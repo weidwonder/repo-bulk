@@ -12,6 +12,7 @@
 
 ## 现行设计与规范（`docs/spec/`）
 
+- **[本机路径默认轻量软链与 `@scope/pkg` 依赖解析修复 Lean Spec](./spec/2026-12-23-light-local-symlink-lean-change-spec.md)** — `bulk add <本机路径>` 默认 `--light` 直接零侵入软链原目录（含空壳升级、软链全周期保护）及 `parseDependencyFile` 对 `@scope/pkg` 与加粗/说明版本行的解析修复。
 - **[bulk 全局命令行与技能分发 Overview](./spec/2026-12-22-bulk-global-cli-overview.md)** — 全局 `~/.bulk/` 安装形态、全局注册表、默认轻量 `add`、宿主技能软链与 `dw-system` 联动顶层架构。
 - **[repo_bulk 全局命令行、注册表、技能与卸载技术 Spec](./spec/2026-12-22-repo-bulk-global-cli-eng-spec.md)** — `install.mjs`、`create`/`list`/`unregister`/`uninstall`、`add` 本机路径与 `--light`/`--real`、`skills/repo-bulk/` 与 `README.md` 规格（FR-001..FR-009 / AC-001..AC-007）。
 - **[repo_bulk 顶层架构 Overview](./spec/2026-12-22-repo-bulk-overview.md)** — `dw-system` 与 `repo_bulk` 跨仓协同边界、模块划分、通信契约与端到端不变量（全局 CLI 触发与分发修订见 [bulk 全局命令行 Overview](./spec/2026-12-22-bulk-global-cli-overview.md)）。

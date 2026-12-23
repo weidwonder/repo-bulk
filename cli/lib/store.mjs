@@ -272,6 +272,77 @@ export function isEntityMaterialized(workspaceRoot, entity) {
   return fs.existsSync(path.join(dir, '.git'));
 }
 
+export function isEntitySymlink(workspaceRoot, entity) {
+  const dir = entityAbsDir(workspaceRoot, entity);
+  try {
+    return fs.lstatSync(dir).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+export function removeDirSymlink(linkPath) {
+  let st;
+  try {
+    st = fs.lstatSync(linkPath);
+  } catch {
+    return false;
+  }
+  if (!st.isSymbolicLink()) return false;
+  try {
+    fs.unlinkSync(linkPath);
+  } catch (err) {
+    if (process.platform === 'win32' && (err.code === 'EPERM' || err.code === 'EISDIR')) {
+      fs.rmdirSync(linkPath);
+    } else {
+      throw err;
+    }
+  }
+  return true;
+}
+
+export function ensureEntityLocalSymlink(workspaceRoot, entity, localTargetDir) {
+  const dir = entityAbsDir(workspaceRoot, entity);
+  const absTarget = path.resolve(localTargetDir);
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+
+  let existingStat = null;
+  try {
+    existingStat = fs.lstatSync(dir);
+  } catch {
+    existingStat = null;
+  }
+
+  if (existingStat) {
+    if (existingStat.isSymbolicLink()) {
+      const currentTarget = path.resolve(path.dirname(dir), fs.readlinkSync(dir));
+      if (currentTarget === absTarget) {
+        return { ok: true, linked: true, existed: true, target: absTarget };
+      }
+      removeDirSymlink(dir);
+    } else if (existingStat.isDirectory()) {
+      const nonBulk = fs.readdirSync(dir).filter((n) => n !== '.bulk');
+      if (nonBulk.length > 0) {
+        return {
+          ok: false,
+          error: `目录 ${entityRelDir(entity)} 已存在非空内容，拒绝覆盖为本机软链`,
+        };
+      }
+      removeBulkLinkIfPresent(dir);
+      fs.rmdirSync(dir);
+    } else {
+      return {
+        ok: false,
+        error: `路径 ${entityRelDir(entity)} 已存在非目录文件，拒绝覆盖为本机软链`,
+      };
+    }
+  }
+
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(absTarget, dir, linkType);
+  return { ok: true, linked: true, existed: false, target: absTarget };
+}
+
 export function relativeBulkTarget(workspaceRoot, entity) {
   const dir = entityAbsDir(workspaceRoot, entity);
   const target = bulkDir(workspaceRoot);
@@ -315,6 +386,7 @@ export function removeBulkLinkIfPresent(dir) {
 }
 
 export function ensureStubAndBulkLink(workspaceRoot, entity) {
+  if (isEntitySymlink(workspaceRoot, entity)) return;
   const dir = entityAbsDir(workspaceRoot, entity);
   fs.mkdirSync(dir, { recursive: true });
 

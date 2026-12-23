@@ -140,6 +140,50 @@ describe('核心文档与 4 类构建清单解析器', () => {
     );
     assert.equal(cred.has_credentials, true);
     assert.ok(cred.errors.some((e) => e.includes('凭据')));
+
+    // 真实脱敏样本回归：带 @scope/pkg 前缀、反引号、加粗版本号及附加说明文字
+    const scopedRaw = [
+      '# 依赖声明：@myclaws/sdk',
+      '',
+      '- 上游与当前版本：`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '- 确认时间：2026-12-23',
+      '',
+      '## 用到的部分',
+      '| 接口名 | 调用点（文件:行） | 注意事项 |',
+      '|---|---|---|',
+      '| startClaw | src/main.ts:12 | 无 |',
+      '',
+    ].join('\n');
+    const scoped = parseDependencyFile(scopedRaw, '@myclaws__sdk.md');
+    assert.equal(scoped.errors.length, 0);
+    assert.equal(scoped.upstream_name, '@myclaws/sdk');
+    assert.equal(scoped.locked_version, '0.9.2');
+
+    // 无空格紧贴形态 @scope/pkg@1.2.3
+    const compactRaw = scopedRaw.replace(
+      '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '@scope/pkg@1.2.3',
+    );
+    const compact = parseDependencyFile(compactRaw, '@scope__pkg.md');
+    assert.equal(compact.upstream_name, '@scope/pkg');
+    assert.equal(compact.locked_version, '1.2.3');
+
+    // 加粗「未发布」及反引号双端包裹形态
+    const unreleasedRaw = scopedRaw.replace(
+      '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '`@myclaws/sdk` @ **未发布**（联调阶段）',
+    );
+    const unreleasedDep = parseDependencyFile(unreleasedRaw, '@myclaws__sdk.md');
+    assert.equal(unreleasedDep.upstream_name, '@myclaws/sdk');
+    assert.equal(unreleasedDep.locked_version, '未发布');
+
+    const bothBacktickRaw = scopedRaw.replace(
+      '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '`@myclaws/sdk` @ `v1.4.0-rc.1`',
+    );
+    const bothBacktick = parseDependencyFile(bothBacktickRaw, '@myclaws__sdk.md');
+    assert.equal(bothBacktick.upstream_name, '@myclaws/sdk');
+    assert.equal(bothBacktick.locked_version, '1.4.0-rc.1');
   });
 
   it('解析 CHANGELOG、预期依赖表、AGENTS merge-gate 与定位卡 5K 上限', () => {

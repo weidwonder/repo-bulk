@@ -78,16 +78,18 @@ bulk add https://github.com/org/pay-sdk.git --group libs
 bulk add https://github.com/org/order-svc.git --group services/core --real
 
 # 3. 传入本机已有 Git 仓库路径（绝不改动原本地目录）：
-#    - 默认 --light：读取其 origin（无远端则取本机路径）与分支，仅提取双文件
+#    - 默认 --light：在项目集目录直接创建指向原目录的软链（Windows 为 junction，原目录零写入），
+#      共享 registry 仍仅记 origin（无远端才记本机路径），本机软链记入 .bulk/.local/state.yaml；
+#      对已登记的空壳实体重复执行此命令可就地升级为本机软链
 bulk add ~/projects/user-svc --group services/core
-#    - 加 --real：优先按其 origin 干净克隆进项目集，无远端时从本机路径克隆
+#    - 加 --real：优先按其 origin 干净克隆独立实仓进项目集，无远端时从本机路径克隆
 bulk add ~/projects/user-svc --group services/core --real
 
 # 4. 同仓多分支分身与常用选项
 bulk add https://github.com/org/pay-sdk.git --branch release/2.0 --group v2 --id pay-sdk-v2
 ```
 
-> **提示**：`--light` 与 `--real` 互斥，不能同时传入；已按轻量模式登记的子项目，后续可随时用 `bulk pull --entity <ID> --materialize` 转为完整本地仓库。
+> **提示**：`--light` 与 `--real` 互斥，不能同时传入；已按轻量模式（空壳或本机软链）登记的子项目，后续可随时用 `bulk pull --entity <ID> --materialize` 克隆为独立本地实仓（软链实体会先仅移除软链再克隆，原本地目录完好无损）。
 
 ### 2.3 组织任意深度嵌套仓库组
 
@@ -102,7 +104,7 @@ bulk group move order-svc /               # 移回根层
 其他生命周期命令：
 
 ```bash
-bulk remove <实体ID>       # 删除登记与定位卡，默认保留本地源码目录
+bulk remove <实体ID>       # 删除登记与定位卡（实仓保留源码目录；软链实体仅移除软链，绝不删原本地目录）
 bulk archive <实体ID>      # 归档下线
 bulk unarchive <实体ID>    # 重新激活
 ```

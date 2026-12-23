@@ -16,6 +16,35 @@ function cleanValue(raw) {
   return stripCellDecorators(String(raw || '').trim());
 }
 
+function stripInlineDecorators(raw) {
+  let s = String(raw || '').trim();
+  while (true) {
+    const prev = s;
+    if (s.startsWith('**') && s.endsWith('**') && s.length > 4 && !s.slice(2, -2).includes('**')) {
+      s = s.slice(2, -2).trim();
+    } else if (s.startsWith('`') && s.endsWith('`') && s.length > 2 && !s.slice(1, -1).includes('`')) {
+      s = s.slice(1, -1).trim();
+    }
+    if (s === prev) break;
+  }
+  return s;
+}
+
+function extractLockedVersion(raw) {
+  const trimmed = String(raw || '').trim();
+  const strippedLead = trimmed.replace(/^(?:\*\*|`|[\s])+/, '');
+  if (strippedLead.startsWith('未发布')) {
+    return '未发布';
+  }
+  const semverMatch = strippedLead.match(
+    /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?=[\s（(，,;；*`]|$)/,
+  );
+  if (semverMatch) {
+    return semverMatch[1];
+  }
+  return stripInlineDecorators(trimmed);
+}
+
 /**
  * 解析子项目顶层 engineering-context/dependencies/<上游名>.md
  */
@@ -40,11 +69,14 @@ export function parseDependencyFile(raw, fileName = '') {
   let upstream_name = '';
   let locked_version = '';
   if (!isPlaceholder(upstreamRaw)) {
-    const cleaned = cleanValue(upstreamRaw);
-    const atMatch = cleaned.match(/^(.+?)\s*@\s*(.+)$/);
+    const cleaned = stripInlineDecorators(upstreamRaw);
+    const atMatch =
+      cleaned.match(/^(.+?)\s+@\s+(.+)$/) ||
+      cleaned.match(/^(@?[^@\s]+?)@([^\s].*)$/) ||
+      cleaned.match(/^(@?[^@\s]+?)\s*@\s*([^\s].*)$/);
     if (atMatch) {
-      upstream_name = cleanValue(atMatch[1]);
-      locked_version = cleanValue(atMatch[2]);
+      upstream_name = stripInlineDecorators(atMatch[1]);
+      locked_version = extractLockedVersion(atMatch[2]);
     } else {
       upstream_name = cleaned;
       errors.push(`${fileName}: 「上游与当前版本」缺少 @ 版本号（现状：${cleaned}）`);

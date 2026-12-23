@@ -15,6 +15,7 @@ import {
 import {
   entityAbsDir,
   isEntityMaterialized,
+  isEntitySymlink,
   loadConfig,
   loadLocalState,
   loadRegistry,
@@ -485,9 +486,13 @@ export async function extractAndUpdateSummary(workspaceRoot, targetEntities, { s
       results.push({ id: entity.id, status: 'skipped_archived' });
       continue;
     }
+    const prevLocalLink = isEntitySymlink(workspaceRoot, entity)
+      ? localState.entities[entity.id]?.local_link
+      : undefined;
     if (!extracted.ok) {
       // 关键不变量：无权限/不可达仅记于本机隔离态，绝不覆写共享 summary.yaml 已有摘要！
       localState.entities[entity.id] = {
+        ...(prevLocalLink ? { local_link: prevLocalLink } : {}),
         access: extracted.status,
         checked_at: new Date().toISOString(),
         error: extracted.error || extracted.status,
@@ -497,6 +502,7 @@ export async function extractAndUpdateSummary(workspaceRoot, targetEntities, { s
     }
 
     localState.entities[entity.id] = {
+      ...(prevLocalLink ? { local_link: prevLocalLink } : {}),
       access: 'ok',
       checked_at: new Date().toISOString(),
       error: null,

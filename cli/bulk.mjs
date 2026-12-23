@@ -356,7 +356,12 @@ export async function runCliMain(argv = process.argv.slice(2)) {
         console.error(`错误：${res.error}`);
         process.exit(1);
       }
-      console.log(`已移除实体 ${res.id}（已删除 .bulk/ 登记与定位卡${res.preservedDir ? `，本地源码保留于 ${res.preservedDir}` : ''}）。`);
+      const suffix = res.removedSymlink
+        ? `，已移除软链 ${res.removedSymlink}（原本地目录完好未删）`
+        : res.preservedDir
+          ? `，本地源码保留于 ${res.preservedDir}`
+          : '';
+      console.log(`已移除实体 ${res.id}（已删除 .bulk/ 登记与定位卡${suffix}）。`);
       return;
     }
 

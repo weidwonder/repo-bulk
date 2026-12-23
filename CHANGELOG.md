@@ -27,11 +27,13 @@
 
 ### 变更
 
+- `bulk add <本机路径>`（默认 `--light`）改为在项目集目录直接创建指向原本地仓库的目录软链（Windows 为 junction）并本地提取双文件，对原目录零侵入（不写 `.bulk` 或 `.git/info/exclude`，软链路径记入 `.bulk/.local/state.yaml`，共享 `registry.yaml` 仍仅记远端 `origin`）；支持对已登记空壳实体重复执行 `add <本机路径>` 就地升级为软链，并配套保护 `refresh` / `group move` / `pull` / `pull --materialize` / `push` / `remove` 全周期绝不改动或误删原本地目录。
 - `.bulk/config.yaml` 与 `.bulk/registry.yaml` 升级至 `version: 2`，工作区根目录自动探测（`findWorkspaceRoot`）改为仅检测 `.bulk/config.yaml` 以兼容零脚本副本项目集。
 - 仓库目录结构调整为仓库根 `install.mjs`、`cli/`、`skills/repo-bulk/`、`ci-templates/`、`test/`，移除旧 `.bulk/scripts/`、`.bulk/ci-templates/` 与 `.bulk/test/`。
 
 ### 修复
 
+- 修复 `parseDependencyFile` 解析带 `@scope/pkg` 前缀的包名与带反引号/加粗/附加说明文字的锁定版本行被错误按首个 `@` 切分的问题。
 - 加固 Git 参数注入防护（`assertSafeGitArg` 与显式 `--` 选项终止符）及 `matchesCascadeAllowlist` 裸通配符拦截。
 - 修复 `validate --check-merge` 结构化比对基线，阻止保留旧 `## 未发布` 条目或仅改历史版本节绕过门控。
 - 修复 `refresh` 写入真实 `validation_status`、交互式 `push` 确认后结果表输出、空白名单先于外网探测 fail-closed 及 `--check-upgrade` 非法 `--target` 校验。
