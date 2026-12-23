@@ -125,6 +125,7 @@ describe('分层 Agent 导航（nav）与仓库不变量 E2E', () => {
       '.gitattributes',
       'install.mjs',
       'README.md',
+      'README.zh-CN.md',
       'cli/bulk.mjs',
       'cli/lib/global.mjs',
       'skills/repo-bulk/SKILL.md',
