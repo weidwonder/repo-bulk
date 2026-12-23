@@ -184,6 +184,33 @@ describe('核心文档与 4 类构建清单解析器', () => {
     const bothBacktick = parseDependencyFile(bothBacktickRaw, '@myclaws__sdk.md');
     assert.equal(bothBacktick.upstream_name, '@myclaws/sdk');
     assert.equal(bothBacktick.locked_version, '1.4.0-rc.1');
+
+    // 带装饰符紧贴、单侧空格、加粗紧贴与整行反引号包裹
+    for (const [expr, expectedVer] of [
+      ['`@myclaws/sdk`@0.9.2', '0.9.2'],
+      ['`@myclaws/sdk` @0.9.2', '0.9.2'],
+      ['**@myclaws/sdk**@1.2.3', '1.2.3'],
+      ['`@myclaws/sdk@0.9.2`', '0.9.2'],
+    ]) {
+      const sample = scopedRaw.replace(
+        '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+        expr,
+      );
+      const res = parseDependencyFile(sample, '@myclaws__sdk.md');
+      assert.equal(res.errors.length, 0, `${expr} 不应报错：${res.errors.join('; ')}`);
+      assert.equal(res.upstream_name, '@myclaws/sdk', `${expr} 包名解析错误`);
+      assert.equal(res.locked_version, expectedVer, `${expr} 版本解析错误`);
+    }
+
+    // 负例：缺少版本号且带反引号与中文说明，必须报缺少 @ 版本号且绝不能误产 "`"
+    const missingVerRaw = scopedRaw.replace(
+      '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '`@myclaws/sdk`（说明）',
+    );
+    const missingVer = parseDependencyFile(missingVerRaw, '@myclaws__sdk.md');
+    assert.ok(missingVer.errors.some((e) => e.includes('缺少 @ 版本号')));
+    assert.notEqual(missingVer.upstream_name, '`');
+    assert.equal(missingVer.locked_version, '');
   });
 
   it('解析 CHANGELOG、预期依赖表、AGENTS merge-gate 与定位卡 5K 上限', () => {

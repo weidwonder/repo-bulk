@@ -54,7 +54,7 @@ metadata:
 ### 第 4 步：执行纳管、同步或程序化校验
 - **输入**：具体变更意图（加仓、分组、同步或校验）。
 - **动作**：
-  - 加仓：`bulk add <本机路径|git-url> [--group <组>]` 默认以 `--light` 登记（远端 URL 留空壳；本机路径直接创建指向原目录的目录软链且零侵入原目录，不写 `.bulk` 或 `.git/info/exclude`，重复执行可将已有空壳升级为软链）；需要独立克隆完整源码时显式传 `--real`（本机仓优先按 `origin` 干净克隆，无远端从本机路径克隆，不动原目录）。
+  - 加仓：`bulk add <本机路径|git-url> [--group <组>]` 默认以 `--light` 登记（远端 URL 留空壳；本机路径直接创建指向原目录的目录软链且零侵入原目录，不写 `.bulk` 或 `.git/info/exclude`，对已有空壳传同一仓库本机路径执行 `bulk add <本机路径>` 可就地升级为软链）；需要独立克隆完整源码时显式传 `--real`（本机仓优先按 `origin` 干净克隆，无远端从本机路径克隆，不动原目录）。
   - 同步与校验：`bulk pull` / `bulk refresh` / `bulk validate`；跨仓兼容评估用 `bulk validate --upstream-impact <上游>` 与 `bulk validate --check-upgrade <下游> --upstream <上游>`。
   - **摘要刷新前提**：每当任一子项目修改了 `engineering-context/dependencies/*.md` 或 `CHANGELOG.md` 后，**先运行 `bulk refresh`** 同步脱敏摘要，再运行 `bulk nav` 或 `bulk validate --upstream-impact` 读取最新依赖图。
   - **写操作护栏**：执行 `bulk push --yes`、`bulk remove <id>`、`bulk unregister <名>` 或 `bulk uninstall --yes` 前，先以只读/预检模式（如 `bulk push` 无 `--yes`、`bulk uninstall --dry-run`）向用户展示影响清单并获得明确确认。
@@ -100,7 +100,7 @@ metadata:
 | `未定位到 repo_bulk 工作区` | 当前目录不在项目集内且未传 `-w` | 运行 `bulk list` 查名称，改用 `bulk -w <全局名> <命令>` |
 | `全局项目集 "..." 登记路径已缺失` | 曾手工删除或移动项目集目录 | 运行 `bulk unregister <全局名>` 清理失效登记 |
 | `全局项目集名称 "..." 已存在` | 与 `workspaces.yaml` 重名 | 更换目标目录名或加 `--name <唯一名>`，或先 `bulk unregister <旧名>` |
-| `bulk add` 后远端仓没有源码只有 `.bulk` 软链 | `add` 默认启用 `--light`（远端 URL 建空壳；本机路径建指向原目录的软链） | 传本机路径可就地升级为软链，或加 `--real` / `bulk pull --entity <ID> --materialize` 拉取独立实仓 |
+| `bulk add` 后远端仓没有源码只有 `.bulk` 软链 | `add` 默认启用 `--light`（远端 URL 建空壳；本机路径建指向原目录的软链） | 对已登记空壳执行 `bulk add <本机路径>`（`origin` 与分支须匹配，非默认分支加 `--branch`）可就地升级为软链，或执行 `bulk pull --entity <ID> --materialize` 拉取独立实仓（首次登记时可直接加 `--real`） |
 | `--light 与 --real 参数互斥` | 同时传入了两个模式开关 | 按需仅保留其一 |
 | `group move` 报错阻止移动 | 目标子仓存在未提交改动或活跃 worktree | 在该子仓提交/清理改动并移除多余 worktree 后重试 |
 | `add` 报无权限空壳 / `pull` 跳过某实体 | 本机 Git 账号无该仓访问权限 | 属正常按权限降级；本机状态仅记 `.bulk/.local/state.yaml`，共享摘要不受损，直接通过 `bulk nav` 查摘要即可 |

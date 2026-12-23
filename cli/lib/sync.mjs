@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -44,6 +45,7 @@ import {
   saveLocalState,
   saveRegistry,
   saveSummary,
+  tmpBaseDir,
   updateProfileGroup,
   validateEntityId,
   validateGroupPath,
@@ -482,15 +484,15 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
           if (!linkRes.ok) {
             return { ok: false, error: linkRes.error };
           }
-          const absLocal = path.resolve(localSourceDir);
+          const linkedTarget = linkRes.target || path.resolve(localSourceDir);
           const localState = loadLocalState(workspaceRoot);
           localState.entities[existing.id] = {
             ...(localState.entities[existing.id] || {}),
-            local_link: absLocal,
+            local_link: linkedTarget,
             checked_at: new Date().toISOString(),
           };
           saveLocalState(workspaceRoot, localState);
-          warnings.push(`[已软链本机目录] ${existing.id} -> ${absLocal}（原目录零侵入）`);
+          warnings.push(`[已软链本机目录] ${existing.id} -> ${linkedTarget}（原目录零侵入）`);
           return { ok: true, entity: existing, alreadyExists: true, upgradedLink: true };
         }
       }
@@ -582,6 +584,7 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
     saveRegistry(workspaceRoot, registry);
 
     let isLocalSymlinked = false;
+    let localLinkTarget = null;
     if (!tookOver && newEntity.light && localSourceDir) {
       const linkRes = ensureEntityLocalSymlink(workspaceRoot, newEntity, localSourceDir);
       if (!linkRes.ok) {
@@ -590,11 +593,11 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
         return { ok: false, error: linkRes.error };
       }
       isLocalSymlinked = true;
-      const absLocal = path.resolve(localSourceDir);
+      localLinkTarget = linkRes.target || path.resolve(localSourceDir);
       const localState = loadLocalState(workspaceRoot);
       localState.entities[newEntity.id] = {
         ...(localState.entities[newEntity.id] || {}),
-        local_link: absLocal,
+        local_link: localLinkTarget,
         checked_at: new Date().toISOString(),
       };
       saveLocalState(workspaceRoot, localState);
@@ -652,6 +655,7 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
     if (!extracted.ok) {
       const localState = loadLocalState(workspaceRoot);
       localState.entities[newEntity.id] = {
+        ...(isLocalSymlinked && localLinkTarget ? { local_link: localLinkTarget } : {}),
         access: extracted.status,
         checked_at: new Date().toISOString(),
         error: extracted.error || extracted.status,
@@ -924,16 +928,45 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
     }
 
     if (isLink || !isEntityMaterialized(workspaceRoot, entity)) {
-      const probe = await lsRemoteHead(entity.git_url, entity.branch, { timeoutMs });
+      let safeUrl;
+      let safeBranch;
+      try {
+        safeUrl = assertSafeGitArg(entity.git_url, '仓库地址');
+        safeBranch = assertSafeGitArg(entity.branch, '目标分支');
+      } catch (err) {
+        const prevLink = isLink ? localState.entities[entity.id]?.local_link : undefined;
+        return {
+          reportItem: { id: entity.id, group: entity.group || '/', action: 'skipped_error', reason: err.message },
+          localStateUpdate: {
+            ...(prevLink ? { local_link: prevLink } : {}),
+            access: 'error',
+            checked_at: new Date().toISOString(),
+            error: err.message,
+          },
+        };
+      }
+
+      let origLinkTarget = null;
+      if (isLink) {
+        try {
+          origLinkTarget = path.resolve(path.dirname(dir), fs.readlinkSync(dir));
+        } catch {
+          origLinkTarget = localState.entities[entity.id]?.local_link || null;
+        }
+      }
+
+      const probe = await lsRemoteHead(safeUrl, safeBranch, { timeoutMs });
       if (!probe.ok) {
-        ensureStubAndBulkLink(workspaceRoot, entity);
+        if (!isLink) {
+          ensureStubAndBulkLink(workspaceRoot, entity);
+        }
         const action =
           probe.status === 'no_access'
             ? 'skipped_no_access'
             : probe.status === 'timeout'
               ? 'skipped_timeout'
               : 'skipped_error';
-        const prevLink = isLink ? localState.entities[entity.id]?.local_link : undefined;
+        const prevLink = isLink ? (localState.entities[entity.id]?.local_link || origLinkTarget) : undefined;
         return {
           reportItem: {
             id: entity.id,
@@ -950,14 +983,9 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
         };
       }
 
-      if (isLink) {
-        removeDirSymlink(dir);
-      } else if (fs.existsSync(dir)) {
-        removeBulkLinkIfPresent(dir);
-        const rest = fs.readdirSync(dir);
-        if (rest.length === 0) {
-          fs.rmdirSync(dir);
-        } else {
+      if (!isLink && fs.existsSync(dir)) {
+        const nonBulk = fs.readdirSync(dir).filter((n) => n !== '.bulk');
+        if (nonBulk.length > 0) {
           return {
             reportItem: {
               id: entity.id,
@@ -968,24 +996,78 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
           };
         }
       }
-      fs.mkdirSync(path.dirname(dir), { recursive: true });
 
-      const safeUrl = assertSafeGitArg(entity.git_url, '仓库地址');
-      const safeBranch = assertSafeGitArg(entity.branch, '目标分支');
-      const cloneRes = await runGit(['clone', '--branch', safeBranch, '--', safeUrl, dir], { timeoutMs });
-      if (!cloneRes.ok) {
-        const st = classifyGitError(cloneRes.stderr, cloneRes.killed);
-        ensureStubAndBulkLink(workspaceRoot, entity);
-        const action =
-          st === 'no_access'
-            ? 'skipped_no_access'
-            : st === 'timeout'
-              ? 'skipped_timeout'
-              : 'skipped_error';
-        return {
-          reportItem: { id: entity.id, group: entity.group || '/', action, reason: cloneRes.stderr.trim() || st },
-          localStateUpdate: { access: st, checked_at: new Date().toISOString(), error: cloneRes.stderr.trim() },
-        };
+      const tmpRoot = tmpBaseDir(workspaceRoot);
+      fs.mkdirSync(tmpRoot, { recursive: true });
+      const stagingDir = path.join(
+        tmpRoot,
+        `materialize-${entity.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
+      );
+      let movedToTarget = false;
+
+      try {
+        const cloneRes = await runGit(['clone', '--branch', safeBranch, '--', safeUrl, stagingDir], { timeoutMs });
+        if (!cloneRes.ok) {
+          const st = classifyGitError(cloneRes.stderr, cloneRes.killed);
+          if (!isLink) {
+            ensureStubAndBulkLink(workspaceRoot, entity);
+          }
+          const action =
+            st === 'no_access'
+              ? 'skipped_no_access'
+              : st === 'timeout'
+                ? 'skipped_timeout'
+                : 'skipped_error';
+          const prevLink = isLink ? (localState.entities[entity.id]?.local_link || origLinkTarget) : undefined;
+          return {
+            reportItem: { id: entity.id, group: entity.group || '/', action, reason: cloneRes.stderr.trim() || st },
+            localStateUpdate: {
+              ...(prevLink ? { local_link: prevLink } : {}),
+              access: st,
+              checked_at: new Date().toISOString(),
+              error: cloneRes.stderr.trim(),
+            },
+          };
+        }
+
+        try {
+          if (isLink) {
+            removeDirSymlink(dir);
+          } else if (fs.existsSync(dir)) {
+            removeBulkLinkIfPresent(dir);
+            fs.rmdirSync(dir);
+          }
+          fs.mkdirSync(path.dirname(dir), { recursive: true });
+          fs.renameSync(stagingDir, dir);
+          movedToTarget = true;
+        } catch (moveErr) {
+          if (isLink && origLinkTarget) {
+            try {
+              ensureEntityLocalSymlink(workspaceRoot, entity, origLinkTarget);
+            } catch {
+              // ignore restore failure
+            }
+          }
+          const prevLink = isLink ? (localState.entities[entity.id]?.local_link || origLinkTarget) : undefined;
+          return {
+            reportItem: {
+              id: entity.id,
+              group: entity.group || '/',
+              action: 'skipped_error',
+              reason: `实体化移入目录失败：${moveErr.message}`,
+            },
+            localStateUpdate: {
+              ...(prevLink ? { local_link: prevLink } : {}),
+              access: 'error',
+              checked_at: new Date().toISOString(),
+              error: moveErr.message,
+            },
+          };
+        }
+      } finally {
+        if (!movedToTarget) {
+          fs.rmSync(stagingDir, { recursive: true, force: true });
+        }
       }
 
       ensureStubAndBulkLink(workspaceRoot, entity);

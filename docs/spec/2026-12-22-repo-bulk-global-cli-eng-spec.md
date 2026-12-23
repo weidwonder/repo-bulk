@@ -6,7 +6,7 @@ last_confirmed: '2026-12-23'
 authority_refs:
   - 'repo_bulk 全局安装器（install.mjs → ~/.bulk/{app,bin,skills,workspaces.yaml,install-manifest.yaml}）与 Codex / Antigravity / ZCode 自动软链安装规则'
   - 'bulk create / list / unregister 全局项目集注册表与名称唯一性校验规则'
-  - 'bulk add 本机项目路径/Git 地址统一入口、默认 --light 与显式 --real（本机仓优先按 origin 干净克隆）契约'
+  - 'bulk add 本机项目路径/Git 地址统一入口、默认 --light 与显式 --real（本机仓优先按 origin 干净克隆）契约（本机路径默认 --light 软链修订见 2026-12-23-light-local-symlink-lean-change-spec.md）'
   - 'bulk uninstall 安全卸载契约（仅清理 ~/.bulk/ 与指向 ~/.bulk/ 的软链，不删用户项目集目录）'
   - 'skills/repo-bulk/ 指导 Agent 使用 bulk 工作区的技能包与仓库根 README.md 用法说明'
 ---
@@ -22,7 +22,7 @@ authority_refs:
 - **端到端场景**：
   1. 开发者在 `repo_bulk` 仓库执行 `node ./install.mjs`：CLI 与技能被安装到 `~/.bulk/app/`、`~/.bulk/bin/bulk`（及 Windows `bulk.cmd`）与 `~/.bulk/skills/repo-bulk/`；检测到本机已装 Codex 与 Antigravity，自动创建 `~/.codex/skills/repo-bulk` 与 `~/.gemini/config/skills/repo-bulk` 软链指向 `~/.bulk/skills/repo-bulk`；ZCode 未安装则自动跳过。
   2. 开发者在任意目录执行 `bulk create ./my-platform`：创建干净的项目集目录（含 `docs/`、`AGENTS.md`、`.bulk/` 元数据，**不含** `.bulk/scripts/` 脚本副本），并在 `~/.bulk/workspaces.yaml` 注册全局名称 `my-platform`；再次创建同名 `bulk create /other/my-platform` 因名称冲突直接拒绝报错。
-  3. 开发者执行 `bulk -w my-platform add ~/projects/order-svc --group services/core`：自动识别本机 Git 仓库并读取其 `origin` 与默认分支，默认以 `--light` 登记并提取双文件，不动原目录；若加 `--real`，优先按 `origin` 干净克隆进 `my-platform/services/core/order-svc`（无远端时从本机路径克隆）。
+  3. 开发者执行 `bulk -w my-platform add ~/projects/order-svc --group services/core`：自动识别本机 Git 仓库并读取其 `origin` 与默认分支，默认以 `--light` 在项目集目录直接创建指向原目录的零侵入软链（不写 `.bulk` 或 `.git/info/exclude`，本机软链路径记入 `.bulk/.local/state.yaml`）并本地提取双文件，不动原目录；若传入远端 URL 则留空壳；若加 `--real`，优先按 `origin` 干净克隆独立实仓进 `my-platform/services/core/order-svc`（无远端时从本机路径克隆）。
   4. 开发者执行 `bulk uninstall --yes`：核验并仅删除指向 `~/.bulk/` 的宿主技能软链与 bin 软链，随后移除 `~/.bulk/`，用户已创建的 `my-platform` 目录与宿主工具内其他技能均毫发无损。
 - **核心流程图**：
   ```mermaid
@@ -42,7 +42,7 @@ authority_refs:
 |---|---|---|---|
 | `node ./install.mjs` | 宿主工具已存在非本工具同名目录/软链 | 跳过告警、绝不覆盖 | 0 |
 | `bulk create ./foo` | `foo` 已在全局注册表存在 | 拒绝创建、不建目录 | 1 |
-| `bulk add <url\|path>` | 未传 `--light` 也未传 `--real` | 默认 `--light`（仅提取双文件留空壳） | 0 |
+| `bulk add <url\|path>` | 未传 `--light` 也未传 `--real` | 默认 `--light`（远端 URL 留空壳；本机工作树路径建零侵入目录软链，详见 `2026-12-23-light-local-symlink-lean-change-spec.md`） | 0 |
 | `bulk add <url\|path> --light --real` | 两参数互斥 | 报错拒绝 | 1 |
 | `bulk add <本地路径> --real` | 有 `origin` / 无 `origin` | 按 `origin` 干净克隆 / 按本地路径克隆（均不动原目录） | 0 |
 | `bulk -w <名> nav` | 在任意目录执行 | 查 `~/.bulk/workspaces.yaml` 解析真实路径执行 | 0 |
@@ -82,7 +82,7 @@ authority_refs:
 | FR-002 | 安装器在 `$BULK_HOME/skills/repo-bulk/` 就绪后 MUST 自动检测本机 Codex（`~/.codex`）、Antigravity（`~/.gemini` 或 `~/.gemini/config`）、ZCode（`~/.zcode`）是否存在，对已安装的工具自动在对应用户级技能目录创建指向 `$BULK_HOME/skills/repo-bulk` 的目录软链（Windows 使用 junction）；已指向本目标幂等跳过，已存在非本工具目录或外部软链告警跳过绝不覆盖，未安装工具跳过 |
 | FR-003 | 新增 `bulk create [./]<项目集仓库> [--name <全局名>]`：校验全局项目集名称合法且与 `$BULK_HOME/workspaces.yaml` 无冲突（冲突硬失败、零落盘）；创建不含 `.bulk/scripts/` 副本的标准 `repo_bulk` 工作区（含 `.gitignore`、`AGENTS.md`、`docs/`、`CHANGELOG.md`、`.bulk/` 元数据与调用全局 `bulk` 的 `post-merge` hook，按需 `git init -b main`）并写入全局注册表 |
 | FR-004 | 新增全局注册表管理命令 `bulk list`（列全部已登记项目集名、路径、状态）与 `bulk unregister <名称>`（仅注销全局登记，不动磁盘目录）；全局支持 `-w <名称\|路径>` / `--workspace <名称\|路径>`：优先按全局注册名解析路径，未传时从 cwd 向上探测 `.bulk/config.yaml` |
-| FR-005 | 升级 `bulk add <项目本机路径\|项目git地址> [--branch <分支>] [--light \| --real] [--group <组>] [--id <ID>] [--transitional] [--no-cascade]`：默认启用 `--light`（仅提取双文件、留空壳、不拉源码）；`--light` 与 `--real` 同传报错拒绝；传入本机 Git 仓库路径时自动读取其 `origin`（无远端则取本机路径）与目标分支且绝不改动原目录 |
+| FR-005 | 升级 `bulk add <项目本机路径\|项目git地址> [--branch <分支>] [--light \| --real] [--group <组>] [--id <ID>] [--transitional] [--no-cascade]`：默认启用 `--light`（远端 URL 与本地裸仓仅提取双文件留空壳；本机 Git 工作树路径创建指向原目录的零侵入目录软链并本地提取双文件，重复传本机路径可将已有空壳就地升级为软链）；`--light` 与 `--real` 同传报错拒绝；传入本机 Git 仓库路径时自动读取其 `origin`（无远端则取本机路径）与目标分支且绝不改动原目录 |
 | FR-006 | `bulk add ... --real` MUST 将实体标记为非轻量并立即拉取实体仓库到项目集目录：输入为本机路径且存在 `origin` 时优先按 `origin` 干净克隆进项目集（无远端时从本机路径克隆），输入为 Git 地址时按该地址克隆，均不触碰原本地目录并正确挂载 `.bulk` 软链与 `.git/info/exclude`；既有 `pull --materialize --entity <id>` 仍可将轻量实体转为真实仓 |
 | FR-007 | 新增全局卸载能力（`bulk uninstall [--yes] [--dry-run]` 与 `node ./install.mjs --uninstall [--yes] [--dry-run]`）：非交互无 `--yes` 或 `--dry-run` 仅打印卸载清单安全退出；确认后仅删除经 `lstatSync` 核验且指向 `$BULK_HOME/` 内部的宿主技能软链与 bin 软链，再移除 `$BULK_HOME/`，绝不删除用户项目集目录及其他技能 |
 | FR-008 | 按 `skill-principle` 新建 `skills/repo-bulk/`（`SKILL.md`、`references/commands.md`、`references/install.md`），含合规 frontmatter（`name: repo-bulk`、`metadata.version`、含 what/when/排除子句的 `description`）、工作流、案例、异常处理与失败驱动安装说明 |

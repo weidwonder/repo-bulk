@@ -303,33 +303,67 @@ export function removeDirSymlink(linkPath) {
 
 export function ensureEntityLocalSymlink(workspaceRoot, entity, localTargetDir) {
   const dir = entityAbsDir(workspaceRoot, entity);
+  const resolvedDir = path.resolve(dir);
   const absTarget = path.resolve(localTargetDir);
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  fs.mkdirSync(path.dirname(resolvedDir), { recursive: true });
+
+  const realTarget = (() => {
+    try {
+      return fs.realpathSync(absTarget);
+    } catch {
+      return absTarget;
+    }
+  })();
 
   let existingStat = null;
   try {
-    existingStat = fs.lstatSync(dir);
+    existingStat = fs.lstatSync(resolvedDir);
   } catch {
     existingStat = null;
   }
 
+  if (existingStat && existingStat.isSymbolicLink()) {
+    const rawCurrent = fs.readlinkSync(resolvedDir);
+    const currentTarget = path.resolve(path.dirname(resolvedDir), rawCurrent);
+    let currentRealTarget = null;
+    try {
+      currentRealTarget = fs.realpathSync(resolvedDir);
+    } catch {
+      currentRealTarget = null;
+    }
+    if (
+      currentTarget === absTarget ||
+      (currentRealTarget !== null && currentRealTarget === realTarget)
+    ) {
+      return { ok: true, linked: true, existed: true, target: currentTarget };
+    }
+  }
+
+  const canonicalDir = (() => {
+    try {
+      return path.join(fs.realpathSync(path.dirname(resolvedDir)), path.basename(resolvedDir));
+    } catch {
+      return resolvedDir;
+    }
+  })();
+
+  if (absTarget === resolvedDir || realTarget === canonicalDir) {
+    return { ok: false, error: '禁止创建指向自身路径的软链' };
+  }
+
   if (existingStat) {
     if (existingStat.isSymbolicLink()) {
-      const currentTarget = path.resolve(path.dirname(dir), fs.readlinkSync(dir));
-      if (currentTarget === absTarget) {
-        return { ok: true, linked: true, existed: true, target: absTarget };
-      }
-      removeDirSymlink(dir);
+      removeDirSymlink(resolvedDir);
     } else if (existingStat.isDirectory()) {
-      const nonBulk = fs.readdirSync(dir).filter((n) => n !== '.bulk');
+      const nonBulk = fs.readdirSync(resolvedDir).filter((n) => n !== '.bulk');
       if (nonBulk.length > 0) {
         return {
           ok: false,
           error: `目录 ${entityRelDir(entity)} 已存在非空内容，拒绝覆盖为本机软链`,
         };
       }
-      removeBulkLinkIfPresent(dir);
-      fs.rmdirSync(dir);
+      removeBulkLinkIfPresent(resolvedDir);
+      fs.rmdirSync(resolvedDir);
     } else {
       return {
         ok: false,
@@ -338,9 +372,10 @@ export function ensureEntityLocalSymlink(workspaceRoot, entity, localTargetDir) 
     }
   }
 
+  const finalTarget = realTarget !== canonicalDir ? realTarget : absTarget;
   const linkType = process.platform === 'win32' ? 'junction' : 'dir';
-  fs.symlinkSync(absTarget, dir, linkType);
-  return { ok: true, linked: true, existed: false, target: absTarget };
+  fs.symlinkSync(finalTarget, resolvedDir, linkType);
+  return { ok: true, linked: true, existed: false, target: finalTarget };
 }
 
 export function relativeBulkTarget(workspaceRoot, entity) {
@@ -375,14 +410,7 @@ export function ensureGitExcludeBulk(repoDir) {
 
 export function removeBulkLinkIfPresent(dir) {
   const linkPath = path.join(dir, '.bulk');
-  try {
-    const st = fs.lstatSync(linkPath);
-    if (st.isSymbolicLink()) {
-      fs.unlinkSync(linkPath);
-    }
-  } catch {
-    // 不存在则忽略
-  }
+  removeDirSymlink(linkPath);
 }
 
 export function ensureStubAndBulkLink(workspaceRoot, entity) {
@@ -401,7 +429,7 @@ export function ensureStubAndBulkLink(workspaceRoot, entity) {
       if (existing === desired) {
         needsCreate = false;
       } else {
-        fs.unlinkSync(linkPath);
+        removeDirSymlink(linkPath);
       }
     } else {
       // 非软链实体目录不覆盖

@@ -6,7 +6,7 @@ last_confirmed: '2026-12-23'
 authority_refs:
   - 'bulk 全局安装形态（~/.bulk/{app,bin,skills,workspaces.yaml,install-manifest.yaml}）与 Codex / Antigravity / ZCode 自动软链发现边界'
   - '全局项目集创建（bulk create）、全局唯一名称注册表与 -w/--workspace <名|路径> 跨目录定位契约'
-  - 'bulk add 默认 --light、显式 --real 与本机路径输入解析契约'
+  - 'bulk add 默认 --light、显式 --real 与本机路径输入解析契约（本机路径默认 --light 软链修订见 2026-12-23-light-local-symlink-lean-change-spec.md）'
   - 'dw-system 跨仓触发入口升级为全局 bulk 命令与自动单仓降级契约'
 ---
 

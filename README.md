@@ -132,7 +132,7 @@ bulk pull [--group <组>] [--entity <ID>] [--materialize]
 # 两步安全推送：先输出含「本地校验状态」列的预检清单；非交互终端无 --yes 不推送
 bulk push [--group <组>] [--entity <ID>] [--yes] [--force-invalid]
 
-# 补建空壳与 .bulk 软链，重新提取双文件并刷新脱敏摘要与 STATUS.md
+# 补建空壳与 .bulk 软链（跳过本机软链实体、不向原目录写入），重新提取双文件并刷新脱敏摘要与 STATUS.md
 bulk refresh [--group <组>] [--source <local|ci>] [--quiet]
 ```
 
@@ -190,7 +190,7 @@ bulk nav createOrder             # 按关键词检索实体、组或接口名
 | `.bulk/registry.yaml` | 已登记子项目列表 |
 | `.bulk/repos/<id>/profile.md` | 子项目集中定位卡（强校验含一句话定位且 ≤5,000 字符） |
 | `.bulk/summary.yaml` & `.bulk/STATUS.md` | 自动派生的共享脱敏摘要（禁止手工编辑） |
-| `.bulk/.local/state.yaml` | 本机隔离访问状态（gitignored，绝不覆写共享摘要） |
+| `.bulk/.local/state.yaml` | 本机隔离状态（无权限访问态与本机软链路径 `local_link`，gitignored，绝不覆写共享摘要） |
 
 ---
 
@@ -217,7 +217,7 @@ bulk uninstall --yes
 ## 7. 常见问题排查
 
 - **安装后终端提示 `command not found: bulk`**：将 `~/.bulk/bin` 加入 `PATH` 后重启终端，或直接调用 `~/.bulk/bin/bulk`（Windows 用 `%USERPROFILE%\.bulk\bin\bulk.cmd`）。
-- **`bulk add` 后目录里只有 `.bulk` 软链没有源码**：`add` 默认启用 `--light` 轻量模式；需要本地源码请加 `--real`，或执行 `bulk pull --entity <ID> --materialize`。
+- **`bulk add` 后远端仓目录里只有 `.bulk` 软链没有源码**：`add` 默认启用 `--light`（远端 URL 建空壳，本机路径建指向原目录的零侵入软链）；对已登记空壳执行 `bulk add <本机路径>`（`origin` 与分支须匹配，非默认分支加 `--branch`）可就地升级为软链，或执行 `bulk pull --entity <ID> --materialize` 拉取独立实仓（首次登记时可直接加 `--real`）。
 - **提示「白名单拦截」未自动引入上游依赖**：`.bulk/config.yaml` 中 `cascade_allowlist` 为空时默认 fail-closed 拒绝自动级联，请按需填写允许的组织/域名前缀，或手动执行 `bulk add`。
 - **某已注册项目集目录被手工删除后 `-w <名>` 报错**：运行 `bulk unregister <全局名>` 清理失效登记即可。
 
