@@ -30,15 +30,15 @@ Example `bulk nav` output (Layer 1 index — concise enough for any AI context w
 # repo_bulk 分层导航 · 全局总索引（Layer 1）
 上次刷新时间：2026-12-23T08:30:00.000Z（来源：local）
 
-## 组：services/core
-| 实体 ID | 一句话定位 | 当前版本 | 扇入/扇出 | 状态/漂移标记 |
-|---|---|---|---|---|
-| order-svc | Core order workflow service | 1.1.0 | 0/1 | 轻量 |
-
 ## 组：libs
 | 实体 ID | 一句话定位 | 当前版本 | 扇入/扇出 | 状态/漂移标记 |
 |---|---|---|---|---|
 | pay-sdk | Unified payment client SDK | 2.0.0 | 1/0 | 轻量 |
+
+## 组：services/core
+| 实体 ID | 一句话定位 | 当前版本 | 扇入/扇出 | 状态/漂移标记 |
+|---|---|---|---|---|
+| order-svc | Core order workflow service | 1.1.0 | 0/1 | 轻量 |
 ```
 
 > **Note:** CLI terminal output messages and section headers are currently localized in Chinese; all commands, flags, exit codes, and YAML/Markdown schemas work identically across macOS, Linux, and Windows.
@@ -319,7 +319,7 @@ Ready-to-use templates for GitHub Actions, GitLab CI, and Alibaba Cloud Codeup F
 | `.bulk/config.yaml` | Workspace configuration (`cascade_allowlist`, `protected_branches`, `sync`) |
 | `.bulk/registry.yaml` | Shared entity registry (never stores personal local symlink paths) |
 | `.bulk/repos/<id>/profile.md` | Centralized entity profile card (validated: one-liner required, ≤5,000 chars) |
-| `.bulk/summary.yaml` & `STATUS.md` | Auto-generated desensitized shared summary (do not hand-edit) |
+| `.bulk/summary.yaml` & `.bulk/STATUS.md` | Auto-generated desensitized shared summary (do not hand-edit) |
 | `.bulk/.local/state.yaml` | Machine-local gitignored state (`no_access` status and `local_link` paths) |
 
 ---
@@ -361,7 +361,7 @@ Uninstall verifies every symlink via `lstatSync` and removes **only** symlinks p
 
 ## Contributing & Testing
 
-Issues and pull requests are welcome. Please keep the repository's core invariants intact: **zero third-party npm dependencies**, **zero tracked `.json` files**, **zero built-in AI**, and **zero writes into symlinked local repos**.
+[Issues](https://github.com/weidwonder/repo-bulk/issues) and pull requests are welcome. Please keep the repository's core invariants intact: **zero third-party npm dependencies**, **zero tracked `.json` files**, **zero built-in AI**, and **zero writes into symlinked local repos**.
 
 Run the full test suite locally (30 tests across 8 suites, verified on macOS and Windows):
 

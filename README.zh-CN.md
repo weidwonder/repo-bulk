@@ -30,15 +30,15 @@ flowchart LR
 # repo_bulk 分层导航 · 全局总索引（Layer 1）
 上次刷新时间：2026-12-23T08:30:00.000Z（来源：local）
 
-## 组：services/core
-| 实体 ID | 一句话定位 | 当前版本 | 扇入/扇出 | 状态/漂移标记 |
-|---|---|---|---|---|
-| order-svc | 核心订单流程服务 | 1.1.0 | 0/1 | 轻量 |
-
 ## 组：libs
 | 实体 ID | 一句话定位 | 当前版本 | 扇入/扇出 | 状态/漂移标记 |
 |---|---|---|---|---|
 | pay-sdk | 统一支付客户端 SDK | 2.0.0 | 1/0 | 轻量 |
+
+## 组：services/core
+| 实体 ID | 一句话定位 | 当前版本 | 扇入/扇出 | 状态/漂移标记 |
+|---|---|---|---|---|
+| order-svc | 核心订单流程服务 | 1.1.0 | 0/1 | 轻量 |
 ```
 
 ---
@@ -317,7 +317,7 @@ bulk -w my-platform nav          # 在任意目录按全局名或路径指定目
 | `.bulk/config.yaml` | 工作区配置（`cascade_allowlist`、`protected_branches`、`sync`） |
 | `.bulk/registry.yaml` | 共享实体登记表（绝不写入个人本机软链路径） |
 | `.bulk/repos/<id>/profile.md` | 子项目集中定位卡（校验必填 `- 一句话定位：` 且 ≤5,000 字符） |
-| `.bulk/summary.yaml` 与 `STATUS.md` | 自动派生的共享脱敏摘要（禁止手工编辑） |
+| `.bulk/summary.yaml` 与 `.bulk/STATUS.md` | 自动派生的共享脱敏摘要（禁止手工编辑） |
 | `.bulk/.local/state.yaml` | 本机隔离状态（无权限访问态与本机软链路径 `local_link`，gitignored） |
 
 ---
@@ -359,7 +359,7 @@ bulk uninstall --yes
 
 ## 参与贡献与本地测试
 
-欢迎提交 Issue 与 Pull Request。提交前请遵守本仓库四条工程红线：**零第三方 npm 依赖**、**全仓追踪态零 `.json` 文件**、**零内置 AI**、**本机软链实体对原目录零写入**。
+欢迎提交 [Issue](https://github.com/weidwonder/repo-bulk/issues) 与 Pull Request。提交前请遵守本仓库四条工程红线：**零第三方 npm 依赖**、**全仓追踪态零 `.json` 文件**、**零内置 AI**、**本机软链实体对原目录零写入**。
 
 在本地运行全量测试（8 组共 30 项测试，已在 macOS 与 Windows 实测全绿）：
 
