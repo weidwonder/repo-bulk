@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * 防止 Git 参数注入：拒绝空值、以 '-' 开头的参数以及包含控制字符 (\r \n \0) 的输入。
@@ -88,15 +89,25 @@ export function normalizeGitUrl(rawUrl) {
   let s = String(rawUrl).trim();
   if (!s) return '';
 
-  // 本地文件路径或 file:// URL（统一使用 POSIX 分隔符）
+  // 本地文件路径或 file:// URL（统一使用 POSIX 分隔符，Windows 盘符统一小写）
   if (s.startsWith('file://')) {
-    const local = s.replace(/^file:\/\//, '').replace(/[\\/]+$/, '').replace(/\.git$/, '');
-    const resolved = path.resolve(local).replace(/\\/g, '/');
+    let local = s.replace(/^file:\/\//, '');
+    try {
+      local = fileURLToPath(s);
+    } catch {
+      // 非标准 file:// 路径回退原始截断
+    }
+    local = local.replace(/^\/([A-Za-z]:[\\/])/, '$1').replace(/[\\/]+$/, '').replace(/\.git$/, '');
+    const resolved = /^[A-Za-z]:[\\/]/.test(local)
+      ? local.replace(/\\/g, '/').replace(/^[A-Z]:/, (m) => m.toLowerCase())
+      : path.resolve(local).replace(/\\/g, '/').replace(/^[A-Z]:/, (m) => m.toLowerCase());
     return `local:${resolved}`;
   }
   if (s.startsWith('/') || /^[A-Za-z]:[\\/]/.test(s)) {
     const local = s.replace(/[\\/]+$/, '').replace(/\.git$/, '');
-    const resolved = path.resolve(local).replace(/\\/g, '/');
+    const resolved = /^[A-Za-z]:[\\/]/.test(local)
+      ? local.replace(/\\/g, '/').replace(/^[A-Z]:/, (m) => m.toLowerCase())
+      : path.resolve(local).replace(/\\/g, '/').replace(/^[A-Z]:/, (m) => m.toLowerCase());
     return `local:${resolved}`;
   }
 
@@ -171,10 +182,9 @@ export function classifyGitError(stderr, killed = false) {
     s.includes('repository not found') ||
     s.includes('does not appear to be a git repository') ||
     s.includes('access denied') ||
-    s.includes('403') ||
-    s.includes('401') ||
+    /(?:returned error:|http(?:\/[\d.]+)?)\s*(?:401|403)\b/.test(s) ||
+    /\b(?:401\s+unauthorized|403\s+forbidden)\b/.test(s) ||
     s.includes('host key verification failed') ||
-    s.includes('the requested url returned error: 403') ||
     s.includes('terminal prompts disabled')
   ) {
     return 'no_access';
@@ -253,7 +263,7 @@ export async function lsRemoteHead(gitUrl, branch, opts = {}) {
     };
   }
   const line = res.stdout
-    .split('\n')
+    .split(/\r?\n/)
     .map((l) => l.trim())
     .find((l) => l.endsWith(`refs/heads/${safeBranch}`));
   if (!line) {
@@ -283,7 +293,7 @@ export async function probeDefaultBranch(gitUrl, opts = {}) {
       error: res.stderr.trim(),
     };
   }
-  for (const line of res.stdout.split('\n')) {
+  for (const line of res.stdout.split(/\r?\n/)) {
     const m = line.match(/^ref:\s+refs\/heads\/(\S+)\s+HEAD$/);
     if (m) return { ok: true, status: 'ok', branch: m[1], error: null };
   }
@@ -309,7 +319,7 @@ export async function hasActiveWorktrees(dir, opts = {}) {
   const res = await runGit(['worktree', 'list', '--porcelain'], { cwd: dir, ...opts });
   if (!res.ok) return { hasWorktrees: false, paths: [] };
   const paths = [];
-  for (const line of res.stdout.split('\n')) {
+  for (const line of res.stdout.split(/\r?\n/)) {
     if (line.startsWith('worktree ')) {
       paths.push(line.slice('worktree '.length).trim());
     }
@@ -375,7 +385,7 @@ export async function readTwoFilesFromGitRef(cwd, ref, opts = {}) {
   const dependencies = [];
   const treeRes = await runGit(['ls-tree', safeRef, '--', 'engineering-context/dependencies/'], { cwd, ...opts });
   if (treeRes.ok && treeRes.stdout.trim()) {
-    for (const line of treeRes.stdout.trim().split('\n')) {
+    for (const line of treeRes.stdout.trim().split(/\r?\n/)) {
       const m = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\t(.+)$/);
       if (!m) continue;
       const [, type, filePath] = m;
@@ -428,7 +438,7 @@ export async function extractRemoteTwoFiles(gitUrl, branch, tmpBaseDir, opts = {
       opts,
     );
     if (!cloneRes.ok && isPartialCloneUnsupported(cloneRes.stderr)) {
-      fs.rmSync(scratchDir, { recursive: true, force: true });
+      fs.rmSync(scratchDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       cloneRes = await runGit(
         ['clone', '--depth=1', '--single-branch', '--branch', safeBranch, '--no-checkout', '--', safeUrl, scratchDir],
         opts,
@@ -455,6 +465,6 @@ export async function extractRemoteTwoFiles(gitUrl, branch, tmpBaseDir, opts = {
       changelog,
     };
   } finally {
-    fs.rmSync(scratchDir, { recursive: true, force: true });
+    fs.rmSync(scratchDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }

@@ -36,7 +36,7 @@ node ./install.mjs
    ```
    ```powershell
    # Windows (PowerShell)
-   $env:Path += ";$HOME\.bulk\bin"
+   $env:Path += ";$env:USERPROFILE\.bulk\bin"
    ```
 
 验证安装成功：
@@ -223,8 +223,9 @@ bulk uninstall --yes
 
 ---
 
-## 8. 更多文档
+## 8. 许可证与更多文档
 
+- **许可证**：本项目采用 **[MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE)**（SPDX 标识：`LicenseRef-MITNC-1.0`），详见仓库根目录 [LICENSE](./LICENSE)。
 - [文档索引（现行口径）](./docs/index.md)
 - [大系统架构设计与模块分层（ARCHITECTURE）](./docs/ARCHITECTURE.md)
 - [产品需求真相源（REQUIREMENTS）](./docs/REQUIREMENTS.md)

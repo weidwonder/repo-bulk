@@ -13,6 +13,7 @@
 
 ### 新增
 
+- 新增 MIT + NO CLAUDE License（MITNC-1.0，`LICENSE`）、`.gitattributes` 行尾规范与跨平台（Ubuntu / macOS / Windows · Node 20/22）自动测试 CI 模板（`ci-templates/github-actions-test.yml`）。
 - 新增零依赖全局安装与卸载器 `install.mjs` 与 `cli/lib/global.mjs`：统一安装 CLI、跨平台入口（`~/.bulk/bin/bulk` 与 Windows `bulk.cmd`）与技能源至 `$BULK_HOME`（默认 `~/.bulk/`），自动探测本机 Codex / Antigravity / ZCode 安全创建技能软链（存在非本工具冲突时跳过绝不覆盖），支持 `--dry-run`、`--no-bin-link` 与安全卸载 `bulk uninstall`。
 - 新增全局项目集管理命令 `bulk create [./]<目录> [--name <全局名>]`、`bulk list`、`bulk unregister <全局名>` 与全局唯一名称注册表 `~/.bulk/workspaces.yaml`，全命令支持跨目录 `-w` / `--workspace <全局名|路径>` 定位。
 - `bulk add` 新增本机 Git 仓库路径输入支持（只读读取 `origin` 与当前分支、绝不改动原目录）与显式 `--real` 立即克隆模式（优先按 `origin` 干净克隆进项目集，无远端时从本机路径克隆）。
@@ -33,6 +34,7 @@
 
 ### 修复
 
+- 修复 Windows 兼容边界：统一剥离 junction `readlinkSync` 的 `\\?\` 扩展前缀与尾反斜杠并做 Windows 大小写无关路径比较、修复 `file:///C:/...` 规范化、修复 Git 输出的 CRLF（`\r\n`）解析、改进 `bulk.cmd` 包装器避免自删除回读并传播退出码、为运行时清理补齐 `rmSync` 重试，以及在 Windows `group move` 移动软链失败时安全回退重建 junction。
 - 修复 `parseDependencyFile` 解析带 `@scope/pkg` 前缀的包名与带反引号/加粗/附加说明文字的锁定版本行被错误按首个 `@` 切分的问题。
 - 加固 Git 参数注入防护（`assertSafeGitArg` 与显式 `--` 选项终止符）及 `matchesCascadeAllowlist` 裸通配符拦截。
 - 修复 `validate --check-merge` 结构化比对基线，阻止保留旧 `## 未发布` 条目或仅改历史版本节绕过门控。

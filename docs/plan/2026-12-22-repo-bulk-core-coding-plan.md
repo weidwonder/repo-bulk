@@ -15,7 +15,7 @@ authority_refs:
 **Goal:** 在 `repo_bulk` 完整落地设计优先文档体系、`AGENTS.md` 集群协作原则、零依赖纯程序化多仓管理与校验引擎（11 个子命令）、三平台 CI 模板与全场景测试套件，彻底清理试验版旧物。
 **Architecture:** 纯 Node.js ≥20 ESM 零第三方依赖，模块化拆分 `yaml` / `git` / `semver` / `parsers` / `store` / `extract` / `sync` / `validate` / `nav` + `bulk.mjs` 入口；追踪态严格仅用 YAML 与 Markdown（零 JSON）。
 **Tech Stack:** Node.js ≥20 ESM、Git、`node:test`。
-**Worktree:** `/Users/weidwonder/projects/repo_bulk/.worktrees/repo-bulk-v1`
+**Worktree:** `./.worktrees/repo-bulk-v1`
 **Task Branch:** `feat/repo-bulk-v1`
 **目标主分支:** `main`
 
@@ -38,7 +38,7 @@ authority_refs:
 
 - [x] **Step 1**: 更新 `.gitignore`，允许 `!.gitignore`、`!AGENTS.md`、`!README.md`、`!GEMINI.md`、`!CHANGELOG.md`、`!docs/`、`!engineering-context/`、`!.bulk/`，并明确忽略 `.bulk/.local/`、`.tmp/`、`.worktrees/`、`.DS_Store`。
 - [x] **Step 2**: 编写 `AGENTS.md`，包含 `dw-workflow` 顶部提示块与底部标记块（`collaboration="solo" merge-gate="direct" worktree-dir="./.worktrees/"`）、Agent 操作顺序、新命令表、以及完整的 L1/L2/L3 集群多 Agent 协作原则（项目固有专家直接 Launch 独立宿主 Agent、轻量上下行交接格式、不横向互启、跨仓合并闸）。
-- [x] **Step 3**: 创建 `docs/ARCHITECTURE.md`（含固定表头 `| 下游实体 | 上游实体 | 允许版本范围 | 依赖说明 |` 的 `预期项目间依赖表`）、`docs/REQUIREMENTS.md`、`docs/TODO.md`、`docs/index.md`、`docs/index-archive.md`、`CHANGELOG.md`（含 `## 未发布` 五类小节）；运行 `node /Users/weidwonder/projects/dw-system/.worktrees/repo-bulk-compat/dw-system/skills/dw-code-facts/scripts/ctx/src/cli.js init` 初始化 `engineering-context/`。
+- [x] **Step 3**: 创建 `docs/ARCHITECTURE.md`（含固定表头 `| 下游实体 | 上游实体 | 允许版本范围 | 依赖说明 |` 的 `预期项目间依赖表`）、`docs/REQUIREMENTS.md`、`docs/TODO.md`、`docs/index.md`、`docs/index-archive.md`、`CHANGELOG.md`（含 `## 未发布` 五类小节）；运行 `ctx init` 初始化 `engineering-context/`。
 - [x] **Step 4**: 更新 `.bulk/config.yaml` 为 v2（含 `cascade_allowlist: []`、`protected_branches: []`、`architecture_doc: docs/ARCHITECTURE.md`、`sync`），更新 `.bulk/hooks/post-merge` 调用 `refresh --quiet`，删除 `.bulk/relations/` 及旧 `workspace.mjs`/`query.mjs`/`glob.mjs`。
 
 ---

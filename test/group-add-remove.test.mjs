@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
 import { loadRegistry } from '../cli/lib/store.mjs';
 import {
@@ -87,7 +88,7 @@ describe('嵌套仓库组、保留名、移动保护与精准 add/remove/archive
       assert.ok(reg.repos.find((r) => r.id === 'core-sdk-release-2.0' && r.branch === 'release/2.0' && r.group === 'v2'));
 
       // 重复 add（含 file:// 形态）幂等跳过
-      const dup = runCli(wsDir, ['add', `file://${bare}`]);
+      const dup = runCli(wsDir, ['add', pathToFileURL(bare).href]);
       assert.equal(dup.code, 0);
       assert.equal(loadRegistry(wsDir).repos.length, 2);
 
@@ -228,6 +229,11 @@ describe('嵌套仓库组、保留名、移动保护与精准 add/remove/archive
       assert.match(fs.readFileSync(profileFile, 'utf8'), /自定义定位备注/);
       if (process.platform !== 'win32') {
         assert.equal(fs.readlinkSync(path.join(wsDir, 'app-a', '.bulk')), '../.bulk');
+      } else {
+        assert.equal(
+          fs.realpathSync(path.join(wsDir, 'app-a', '.bulk')).toLowerCase(),
+          fs.realpathSync(path.join(wsDir, '.bulk')).toLowerCase(),
+        );
       }
     } finally {
       cleanupDir(sandbox);

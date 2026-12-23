@@ -3,6 +3,8 @@
 
 # 仅显式跟踪根目录以下元仓库受控项与工具源码目录
 !.gitignore
+!.gitattributes
+!LICENSE
 !AGENTS.md
 !README.md
 !GEMINI.md

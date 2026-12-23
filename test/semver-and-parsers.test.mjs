@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   assertSafeGitArg,
+  classifyGitError,
   hasCredentialsInUrl,
   normalizeGitUrl,
   sanitizeBranchForId,
@@ -25,6 +26,11 @@ import {
   satisfiesRange,
   validateReleaseBump,
 } from '../cli/lib/semver.mjs';
+import {
+  isPathSameOrInside,
+  readSymlinkTarget,
+  stripWinLongPathPrefix,
+} from '../cli/lib/store.mjs';
 import { parseYaml, stringifyYaml } from '../cli/lib/yaml.mjs';
 import { cleanupDir, createTestSandbox, makeChangelogMd, makeDepMd } from './helpers.mjs';
 
@@ -143,9 +149,9 @@ describe('核心文档与 4 类构建清单解析器', () => {
 
     // 真实脱敏样本回归：带 @scope/pkg 前缀、反引号、加粗版本号及附加说明文字
     const scopedRaw = [
-      '# 依赖声明：@myclaws/sdk',
+      '# 依赖声明：@acme/sdk',
       '',
-      '- 上游与当前版本：`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '- 上游与当前版本：`@acme/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
       '- 确认时间：2026-12-23',
       '',
       '## 用到的部分',
@@ -154,14 +160,14 @@ describe('核心文档与 4 类构建清单解析器', () => {
       '| startClaw | src/main.ts:12 | 无 |',
       '',
     ].join('\n');
-    const scoped = parseDependencyFile(scopedRaw, '@myclaws__sdk.md');
+    const scoped = parseDependencyFile(scopedRaw, '@acme__sdk.md');
     assert.equal(scoped.errors.length, 0);
-    assert.equal(scoped.upstream_name, '@myclaws/sdk');
+    assert.equal(scoped.upstream_name, '@acme/sdk');
     assert.equal(scoped.locked_version, '0.9.2');
 
     // 无空格紧贴形态 @scope/pkg@1.2.3
     const compactRaw = scopedRaw.replace(
-      '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '`@acme/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
       '@scope/pkg@1.2.3',
     );
     const compact = parseDependencyFile(compactRaw, '@scope__pkg.md');
@@ -170,44 +176,44 @@ describe('核心文档与 4 类构建清单解析器', () => {
 
     // 加粗「未发布」及反引号双端包裹形态
     const unreleasedRaw = scopedRaw.replace(
-      '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
-      '`@myclaws/sdk` @ **未发布**（联调阶段）',
+      '`@acme/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '`@acme/sdk` @ **未发布**（联调阶段）',
     );
-    const unreleasedDep = parseDependencyFile(unreleasedRaw, '@myclaws__sdk.md');
-    assert.equal(unreleasedDep.upstream_name, '@myclaws/sdk');
+    const unreleasedDep = parseDependencyFile(unreleasedRaw, '@acme__sdk.md');
+    assert.equal(unreleasedDep.upstream_name, '@acme/sdk');
     assert.equal(unreleasedDep.locked_version, '未发布');
 
     const bothBacktickRaw = scopedRaw.replace(
-      '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
-      '`@myclaws/sdk` @ `v1.4.0-rc.1`',
+      '`@acme/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '`@acme/sdk` @ `v1.4.0-rc.1`',
     );
-    const bothBacktick = parseDependencyFile(bothBacktickRaw, '@myclaws__sdk.md');
-    assert.equal(bothBacktick.upstream_name, '@myclaws/sdk');
+    const bothBacktick = parseDependencyFile(bothBacktickRaw, '@acme__sdk.md');
+    assert.equal(bothBacktick.upstream_name, '@acme/sdk');
     assert.equal(bothBacktick.locked_version, '1.4.0-rc.1');
 
     // 带装饰符紧贴、单侧空格、加粗紧贴与整行反引号包裹
     for (const [expr, expectedVer] of [
-      ['`@myclaws/sdk`@0.9.2', '0.9.2'],
-      ['`@myclaws/sdk` @0.9.2', '0.9.2'],
-      ['**@myclaws/sdk**@1.2.3', '1.2.3'],
-      ['`@myclaws/sdk@0.9.2`', '0.9.2'],
+      ['`@acme/sdk`@0.9.2', '0.9.2'],
+      ['`@acme/sdk` @0.9.2', '0.9.2'],
+      ['**@acme/sdk**@1.2.3', '1.2.3'],
+      ['`@acme/sdk@0.9.2`', '0.9.2'],
     ]) {
       const sample = scopedRaw.replace(
-        '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+        '`@acme/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
         expr,
       );
-      const res = parseDependencyFile(sample, '@myclaws__sdk.md');
+      const res = parseDependencyFile(sample, '@acme__sdk.md');
       assert.equal(res.errors.length, 0, `${expr} 不应报错：${res.errors.join('; ')}`);
-      assert.equal(res.upstream_name, '@myclaws/sdk', `${expr} 包名解析错误`);
+      assert.equal(res.upstream_name, '@acme/sdk', `${expr} 包名解析错误`);
       assert.equal(res.locked_version, expectedVer, `${expr} 版本解析错误`);
     }
 
     // 负例：缺少版本号且带反引号与中文说明，必须报缺少 @ 版本号且绝不能误产 "`"
     const missingVerRaw = scopedRaw.replace(
-      '`@myclaws/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
-      '`@myclaws/sdk`（说明）',
+      '`@acme/sdk` @ **0.9.2 启动优化包**（`vendor/sdk.tgz`，来源构建说明）',
+      '`@acme/sdk`（说明）',
     );
-    const missingVer = parseDependencyFile(missingVerRaw, '@myclaws__sdk.md');
+    const missingVer = parseDependencyFile(missingVerRaw, '@acme__sdk.md');
     assert.ok(missingVer.errors.some((e) => e.includes('缺少 @ 版本号')));
     assert.notEqual(missingVer.upstream_name, '`');
     assert.equal(missingVer.locked_version, '');
@@ -262,11 +268,11 @@ describe('核心文档与 4 类构建清单解析器', () => {
       );
       fs.writeFileSync(
         path.join(sandbox, 'go.mod'),
-        `module example.com/app\n\nrequire (\n\tgithub.com/org/go-lib v0.8.1\n)\n`,
+        `module example.com/app\r\n\r\nrequire (\r\n\tgithub.com/org/go-lib v0.8.1\r\n)\r\n`,
       );
       fs.writeFileSync(
         path.join(sandbox, 'pyproject.toml'),
-        `[project]\ndependencies = ["py-core==2.1.0"]\n\n[tool.poetry.dependencies]\npoetry-lib = "^0.4.2"\n`,
+        `[project]\r\ndependencies = ["py-core==2.1.0"]\r\n\r\n[tool.poetry.dependencies]\r\npoetry-lib = "^0.4.2"\r\n`,
       );
       fs.writeFileSync(
         path.join(sandbox, 'pom.xml'),
@@ -280,6 +286,45 @@ describe('核心文档与 4 类构建清单解析器', () => {
       assert.equal(m.get('poetry-lib')?.version, '0.4.2');
       assert.equal(m.get('java-core')?.version, '3.1.4');
       assert.equal(m.get('com.org:java-core')?.version, '3.1.4');
+    } finally {
+      cleanupDir(sandbox);
+    }
+  });
+
+  it('Windows 路径、file:///C:/ 规范化、长路径前缀剥离、路径包含边界与软链目标读取', () => {
+    assert.equal(normalizeGitUrl('C:\\Users\\Dev\\my-repo.git'), 'local:c:/Users/Dev/my-repo');
+    assert.equal(normalizeGitUrl('c:/Users/Dev/my-repo/'), 'local:c:/Users/Dev/my-repo');
+    assert.equal(normalizeGitUrl('file:///C:/Users/Dev/my-repo.git'), 'local:c:/Users/Dev/my-repo');
+    assert.equal(stripWinLongPathPrefix('\\\\?\\C:\\Users\\dev\\.bulk'), 'C:\\Users\\dev\\.bulk');
+    assert.equal(stripWinLongPathPrefix('\\\\?\\UNC\\server\\share\\repo'), '\\\\server\\share\\repo');
+    assert.equal(stripWinLongPathPrefix('\\\\?\\unc\\server\\share\\repo'), '\\\\server\\share\\repo');
+    assert.equal(stripWinLongPathPrefix('/Users/dev/.bulk'), '/Users/dev/.bulk');
+    assert.equal(
+      classifyGitError('fatal: failed to clone into /work/.tmp/materialize-1798013403224-07170418'),
+      'error',
+      '路径或时间戳包含 403/401 不得误判为 no_access',
+    );
+    assert.equal(
+      classifyGitError('fatal: unable to access https://git.example.com/a.git: The requested URL returned error: 403'),
+      'no_access',
+    );
+    assert.equal(classifyGitError('HTTP/2 401 Unauthorized'), 'no_access');
+
+    const sandbox = createTestSandbox('win-path-helpers');
+    try {
+      const bulkDir = path.join(sandbox, '.bulk');
+      const siblingDir = path.join(sandbox, '.bulk2', 'skills');
+      const childDir = path.join(bulkDir, 'skills', 'repo-bulk');
+      const linkPath = path.join(sandbox, 'link-to-skill');
+      fs.mkdirSync(childDir, { recursive: true });
+      fs.mkdirSync(siblingDir, { recursive: true });
+      assert.equal(isPathSameOrInside(bulkDir, bulkDir), true);
+      assert.equal(isPathSameOrInside(childDir, bulkDir), true);
+      assert.equal(isPathSameOrInside(siblingDir, bulkDir), false, '前缀碰撞兄弟目录不得误判为内部');
+      assert.equal(isPathSameOrInside(bulkDir, path.parse(bulkDir).root), true, '根目录带尾分隔符应正确判定包含');
+
+      fs.symlinkSync(childDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+      assert.equal(fs.realpathSync(readSymlinkTarget(linkPath)), fs.realpathSync(childDir));
     } finally {
       cleanupDir(sandbox);
     }

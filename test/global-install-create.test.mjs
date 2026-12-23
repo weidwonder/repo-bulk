@@ -41,7 +41,7 @@ function runInstalledBulk(bulkHome, args, { cwd, homeDir, unsetBulkHomeEnv = fal
   }
   const res =
     process.platform === 'win32'
-      ? spawnSync('cmd.exe', ['/c', binPath, ...args], {
+      ? spawnSync('cmd.exe', ['/d', '/c', binPath, ...args], {
           cwd,
           encoding: 'utf8',
           stdio: ['pipe', 'pipe', 'pipe'],

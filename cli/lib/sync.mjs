@@ -33,6 +33,8 @@ import {
   filterEntitiesByScope,
   isEntityMaterialized,
   isEntitySymlink,
+  normalizeFsPathForCompare,
+  readSymlinkTarget,
   isReservedTopName,
   loadConfig,
   loadLocalState,
@@ -227,12 +229,23 @@ export async function moveEntityToGroup(workspaceRoot, entityId, rawTargetGroup)
     if (entries.length > 0) {
       return { ok: false, error: `目标目录已存在且非空：${destRel}` };
     }
+    removeBulkLinkIfPresent(destDir);
     fs.rmSync(destDir, { recursive: true, force: true });
   }
 
   if (isLink) {
+    const linkTarget = readSymlinkTarget(srcDir);
     fs.mkdirSync(path.dirname(destDir), { recursive: true });
-    fs.renameSync(srcDir, destDir);
+    try {
+      fs.renameSync(srcDir, destDir);
+    } catch (err) {
+      if (process.platform === 'win32' && (err?.code === 'EPERM' || err?.code === 'EXDEV' || err?.code === 'EACCES')) {
+        fs.symlinkSync(linkTarget, destDir, 'junction');
+        removeDirSymlink(srcDir);
+      } else {
+        throw err;
+      }
+    }
   } else if (fs.existsSync(srcDir)) {
     removeBulkLinkIfPresent(srcDir);
     fs.mkdirSync(path.dirname(destDir), { recursive: true });
@@ -556,7 +569,10 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
       if (fs.existsSync(path.join(targetDir, '.git'))) {
         const localInfo = await getLocalRepoInfo(targetDir, { timeoutMs });
         const localNorm = normalizeGitUrl(localInfo.remote_url || '');
-        if ((localNorm && localNorm === normUrl) || (localSourceDir && path.resolve(localSourceDir) === path.resolve(targetDir))) {
+        if (
+          (localNorm && localNorm === normUrl) ||
+          (localSourceDir && normalizeFsPathForCompare(localSourceDir) === normalizeFsPathForCompare(targetDir))
+        ) {
           tookOver = true;
           warnings.push(`[接管本地目录] ${entityRelDir(newEntity)} 远端地址一致，已直接接管。`);
         } else {
@@ -949,7 +965,7 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
       let origLinkTarget = null;
       if (isLink) {
         try {
-          origLinkTarget = path.resolve(path.dirname(dir), fs.readlinkSync(dir));
+          origLinkTarget = readSymlinkTarget(dir);
         } catch {
           origLinkTarget = localState.entities[entity.id]?.local_link || null;
         }
@@ -1066,7 +1082,7 @@ export async function pullWorkspace(workspaceRoot, opts = {}) {
         }
       } finally {
         if (!movedToTarget) {
-          fs.rmSync(stagingDir, { recursive: true, force: true });
+          fs.rmSync(stagingDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
         }
       }
 
