@@ -47,12 +47,12 @@ const HELP = `bulk — 纯程序化大系统级多仓库元工作区全局 CLI�
 逻辑仓库组管理：
   group create <组路径>                                    创建逻辑仓库组（支持任意深度嵌套）
   group list                                               树形列出全部逻辑组与实体
-  group move <实体ID> <目标组路径|/>                        移动实体到指定嵌套组（脏/worktree 阻止）
+  group move <实体ID> <目标组路径|/>                        移动实体到指定嵌套组（实仓脏/worktree 阻止；本机软链实体直接移动软链、不改原目录）
 
 精准纳管与生命周期：
   add <本机路径|git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light | --real] [--transitional] [--no-cascade] [--source <local|ci>] [--timeout <秒>]
-                                                           精准登记子项目（默认 --light 仅拉元信息；加 --real 拉取实体仓）
-  remove <实体ID>                                           移除登记与集中定位卡（保留本地源码）
+                                                           精准登记子项目（默认 --light：远端 URL 留空壳，本机路径建零侵入目录软链且重复传入可将已有空壳就地升级为软链；加 --real 克隆独立实仓）
+  remove <实体ID>                                           移除登记与集中定位卡（实仓保留本地源码；本机软链实体仅删软链、绝不删原目录）
   archive <实体ID> / unarchive <实体ID>                     归档下线 / 重新激活实体
 
 按权限安全批量同步与刷新：
@@ -61,7 +61,7 @@ const HELP = `bulk — 纯程序化大系统级多仓库元工作区全局 CLI�
   push [--group <组>] [--entity <ID>] [--yes] [--force-invalid] [--timeout <秒>]
                                                            两步预检安全批量推送（含本地校验状态列）
   refresh [--group <组>] [--source <local|ci>] [--quiet] [--timeout <秒>]
-                                                           重建空壳/软链并刷新脱敏摘要与 STATUS.md
+                                                           重建空壳与 .bulk 软链（跳过本机软链实体）并刷新脱敏摘要与 STATUS.md
 
 纯程序化校验、门控与分层导航：
   validate [--group <组>] [--entity <ID>] [--strict]       全量/按组程序化校验与架构漂移比对
@@ -341,9 +341,11 @@ export async function runCliMain(argv = process.argv.slice(2)) {
         console.error(`错误：${res.error}`);
         process.exit(1);
       }
-      if (!res.alreadyExists) {
+      if (res.upgradedLink) {
+        console.log(`已就地升级实体 ${res.entity.id} 为本机软链（${res.entity.group || '/'}@${res.entity.branch}）。`);
+      } else if (!res.alreadyExists) {
         console.log(
-          `已登记 ${res.added.length} 个实体：${res.added.map((e) => `${e.id}(${e.group || '/'}@${e.branch}${e.light ? ',light' : ',real'})`).join(', ')}`,
+          `已登记 ${res.added.length} 个实体：${res.added.map((e) => `${e.id}(${e.group || '/'}@${e.branch}${e.localSymlinked ? ',light-symlink' : e.light ? ',light' : ',real'})`).join(', ')}`,
         );
       }
       return;
@@ -356,7 +358,12 @@ export async function runCliMain(argv = process.argv.slice(2)) {
         console.error(`错误：${res.error}`);
         process.exit(1);
       }
-      console.log(`已移除实体 ${res.id}（已删除 .bulk/ 登记与定位卡${res.preservedDir ? `，本地源码保留于 ${res.preservedDir}` : ''}）。`);
+      const suffix = res.removedSymlink
+        ? `，已移除软链 ${res.removedSymlink}（原本地目录完好未删）`
+        : res.preservedDir
+          ? `，本地源码保留于 ${res.preservedDir}`
+          : '';
+      console.log(`已移除实体 ${res.id}（已删除 .bulk/ 登记与定位卡${suffix}）。`);
       return;
     }
 

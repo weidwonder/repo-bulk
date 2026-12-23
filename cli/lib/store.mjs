@@ -272,6 +272,112 @@ export function isEntityMaterialized(workspaceRoot, entity) {
   return fs.existsSync(path.join(dir, '.git'));
 }
 
+export function isEntitySymlink(workspaceRoot, entity) {
+  const dir = entityAbsDir(workspaceRoot, entity);
+  try {
+    return fs.lstatSync(dir).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+export function removeDirSymlink(linkPath) {
+  let st;
+  try {
+    st = fs.lstatSync(linkPath);
+  } catch {
+    return false;
+  }
+  if (!st.isSymbolicLink()) return false;
+  try {
+    fs.unlinkSync(linkPath);
+  } catch (err) {
+    if (process.platform === 'win32' && (err.code === 'EPERM' || err.code === 'EISDIR')) {
+      fs.rmdirSync(linkPath);
+    } else {
+      throw err;
+    }
+  }
+  return true;
+}
+
+export function ensureEntityLocalSymlink(workspaceRoot, entity, localTargetDir) {
+  const dir = entityAbsDir(workspaceRoot, entity);
+  const resolvedDir = path.resolve(dir);
+  const absTarget = path.resolve(localTargetDir);
+  fs.mkdirSync(path.dirname(resolvedDir), { recursive: true });
+
+  const realTarget = (() => {
+    try {
+      return fs.realpathSync(absTarget);
+    } catch {
+      return absTarget;
+    }
+  })();
+
+  let existingStat = null;
+  try {
+    existingStat = fs.lstatSync(resolvedDir);
+  } catch {
+    existingStat = null;
+  }
+
+  if (existingStat && existingStat.isSymbolicLink()) {
+    const rawCurrent = fs.readlinkSync(resolvedDir);
+    const currentTarget = path.resolve(path.dirname(resolvedDir), rawCurrent);
+    let currentRealTarget = null;
+    try {
+      currentRealTarget = fs.realpathSync(resolvedDir);
+    } catch {
+      currentRealTarget = null;
+    }
+    if (
+      currentTarget === absTarget ||
+      (currentRealTarget !== null && currentRealTarget === realTarget)
+    ) {
+      return { ok: true, linked: true, existed: true, target: currentTarget };
+    }
+  }
+
+  const canonicalDir = (() => {
+    try {
+      return path.join(fs.realpathSync(path.dirname(resolvedDir)), path.basename(resolvedDir));
+    } catch {
+      return resolvedDir;
+    }
+  })();
+
+  if (absTarget === resolvedDir || realTarget === canonicalDir) {
+    return { ok: false, error: '禁止创建指向自身路径的软链' };
+  }
+
+  if (existingStat) {
+    if (existingStat.isSymbolicLink()) {
+      removeDirSymlink(resolvedDir);
+    } else if (existingStat.isDirectory()) {
+      const nonBulk = fs.readdirSync(resolvedDir).filter((n) => n !== '.bulk');
+      if (nonBulk.length > 0) {
+        return {
+          ok: false,
+          error: `目录 ${entityRelDir(entity)} 已存在非空内容，拒绝覆盖为本机软链`,
+        };
+      }
+      removeBulkLinkIfPresent(resolvedDir);
+      fs.rmdirSync(resolvedDir);
+    } else {
+      return {
+        ok: false,
+        error: `路径 ${entityRelDir(entity)} 已存在非目录文件，拒绝覆盖为本机软链`,
+      };
+    }
+  }
+
+  const finalTarget = realTarget !== canonicalDir ? realTarget : absTarget;
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(finalTarget, resolvedDir, linkType);
+  return { ok: true, linked: true, existed: false, target: finalTarget };
+}
+
 export function relativeBulkTarget(workspaceRoot, entity) {
   const dir = entityAbsDir(workspaceRoot, entity);
   const target = bulkDir(workspaceRoot);
@@ -304,17 +410,11 @@ export function ensureGitExcludeBulk(repoDir) {
 
 export function removeBulkLinkIfPresent(dir) {
   const linkPath = path.join(dir, '.bulk');
-  try {
-    const st = fs.lstatSync(linkPath);
-    if (st.isSymbolicLink()) {
-      fs.unlinkSync(linkPath);
-    }
-  } catch {
-    // 不存在则忽略
-  }
+  removeDirSymlink(linkPath);
 }
 
 export function ensureStubAndBulkLink(workspaceRoot, entity) {
+  if (isEntitySymlink(workspaceRoot, entity)) return;
   const dir = entityAbsDir(workspaceRoot, entity);
   fs.mkdirSync(dir, { recursive: true });
 
@@ -329,7 +429,7 @@ export function ensureStubAndBulkLink(workspaceRoot, entity) {
       if (existing === desired) {
         needsCreate = false;
       } else {
-        fs.unlinkSync(linkPath);
+        removeDirSymlink(linkPath);
       }
     } else {
       // 非软链实体目录不覆盖

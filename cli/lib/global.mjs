@@ -153,7 +153,7 @@ function renderNewWorkspaceAgentsMd(wsName) {
 本目录是由全局 \`bulk\` CLI 驱动的大系统级多仓库元工作区 \`${wsName}\`：
 
 - **设计优先架构文档**：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)（含固定表头的「预期项目间依赖表」）陈述整体大系统架构、嵌套仓库组规划与预期依赖关系。
-- **嵌套仓库组与子项目目录**：顶层除保留项外，目录即逻辑仓库组，支持任意深度嵌套；子项目目录为真实源码仓或无权限/轻量空壳，子项目内挂载隐藏软链 \`.bulk\`（仅写入子仓 \`.git/info/exclude\`，绝不污染子仓 \`.gitignore\`）。
+- **嵌套仓库组与子项目目录**：顶层除保留项外，目录即逻辑仓库组，支持任意深度嵌套；子项目目录分为真实源码仓、无权限/轻量空壳（两者内部挂载隐藏软链 \`.bulk\`，仅写入子仓 \`.git/info/exclude\`，绝不污染 \`.gitignore\`）以及本机软链实体（直连原本地目录，对原目录零写入）。
 - **集中管理元信息**：[\`.bulk/\`](./.bulk/) 保存配置（\`config.yaml\`）、登记表（\`registry.yaml\`）、子项目集中定位卡（\`repos/<id>/profile.md\`，单卡 ≤5,000 字符）与共享脱敏摘要（\`summary.yaml\` 与 \`STATUS.md\`，禁止手工编辑）。
 
 ## 给 Agent 的操作顺序
@@ -177,7 +177,7 @@ bulk group create <组路径>
 bulk group list
 bulk group move <实体ID> <目标组路径|/>
 
-# 精准纳管与生命周期（默认 --light 仅拉元信息，加 --real 拉取实体仓）
+# 精准纳管与生命周期（默认 --light：远端 URL 留空壳，本机路径建零侵入软链；加 --real 克隆独立实仓）
 bulk add <项目本机路径|git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light | --real] [--transitional] [--no-cascade]
 bulk remove <实体ID>
 bulk archive <实体ID>
@@ -247,7 +247,7 @@ bulk nav [实体ID|组路径|特性关键词] [--group <组>]
 
 - 全部 Git 网络与读写操作强制非交互运行；无权限子项目自动跳过并保留空壳，绝不阻断其余实体。
 - 严禁含明文账号/密码/Token 的仓库地址进入登记表或依赖声明；\`.bulk/config.yaml\` 中 \`cascade_allowlist\` 为空时恒 fail-closed 拒绝自动级联。
-- 共享 \`.bulk/summary.yaml\` 与 \`.bulk/STATUS.md\` 统一不存储源码正文与内部调用点（\`文件:行\`）；本机无权限状态仅写入 \`.bulk/.local/state.yaml\`，绝不覆写共享摘要。
+- 共享 \`.bulk/summary.yaml\` 与 \`.bulk/STATUS.md\` 统一不存储源码正文与内部调用点（\`文件:行\`）；本机无权限状态与本机软链路径（\`local_link\`）仅写入 \`.bulk/.local/state.yaml\`，绝不覆写共享摘要。
 `;
 }
 

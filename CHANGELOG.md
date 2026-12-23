@@ -7,7 +7,7 @@
 ### 不兼容
 
 - `bulk` CLI 分发与工作区脚本布局 —— 旧：每个项目集目录内嵌 `.bulk/scripts/bulk.mjs` 本地脚本副本并通过 `node .bulk/scripts/bulk.mjs` 调用；新：工具源码迁至本仓根 `cli/` 并经 `node ./install.mjs` 全局安装至 `~/.bulk/{app,bin,skills}`，`bulk create` 生成的项目集不再包含 `.bulk/scripts/`，统一由全局 `bulk`（及 `~/.bulk/bin/bulk` 兜底）驱动；迁移：运行 `node ./install.mjs` 全局安装，改用 `bulk <命令>`，`.bulk/hooks/post-merge` 与 `ci-templates/` 已同步切换。
-- `bulk add` 默认模式 —— 旧：未传 `--light` 时默认登记为非轻量实体（后续 `pull` 拉取完整源码）；新：默认启用 `--light`（仅提取双文件、留空壳、不拉源码），需显式传 `--real` 才标记为非轻量并立即克隆实体仓（`--light` 与 `--real` 互斥报错）；迁移：需要拉取完整源码时在 `bulk add` 中显式追加 `--real`，或对已登记实体执行 `bulk pull --entity <ID> --materialize`。
+- `bulk add` 默认模式 —— 旧：未传 `--light` 时默认登记为非轻量实体（后续 `pull` 拉取完整源码）；新：默认启用 `--light`（远端 URL 与本地裸仓仅提取双文件留空壳；本机 Git 工作树路径直接创建指向原目录的零侵入目录软链并本地提取双文件，不写 `.bulk` 或 `.git/info/exclude`，软链路径记入 `.bulk/.local/state.yaml`），需显式传 `--real` 才标记为非轻量并立即克隆独立实仓（`--light` 与 `--real` 互斥报错）；迁移：需要独立克隆完整源码时在 `bulk add` 中显式追加 `--real`，或对已登记实体执行 `bulk pull --entity <ID> --materialize`。
 - `bulk.mjs` 命令集 —— 旧：试验版 8 条命令（`hydrate`、`scan`、`checkout`、`sync`、`locate`、`impact`、`doctor`）、`.bulk/relations/` 手写关系表与 `.bulk/repos/<id>/synced/` 原文镜像；新：重构为 `group` / `add` / `remove` / `archive` / `unarchive` / `pull` / `push` / `refresh` / `validate` / `nav` / `export-deps-draft`、设计优先 `docs/ARCHITECTURE.md` 预期依赖表与脱敏 `.bulk/summary.yaml`；迁移：改用新子命令并运行 `bulk refresh` 重建摘要与软链。
 
 ### 新增
@@ -27,11 +27,13 @@
 
 ### 变更
 
+- 支持对已登记空壳实体重复执行 `bulk add <本机路径>` 就地升级为本机软链实体，并配套保护 `refresh` / `group move` / `pull` / `pull --materialize`（原子暂存克隆，失败保留原软链与 `local_link`）/ `push` / `remove` 全周期绝不改动或误删原本地目录。
 - `.bulk/config.yaml` 与 `.bulk/registry.yaml` 升级至 `version: 2`，工作区根目录自动探测（`findWorkspaceRoot`）改为仅检测 `.bulk/config.yaml` 以兼容零脚本副本项目集。
 - 仓库目录结构调整为仓库根 `install.mjs`、`cli/`、`skills/repo-bulk/`、`ci-templates/`、`test/`，移除旧 `.bulk/scripts/`、`.bulk/ci-templates/` 与 `.bulk/test/`。
 
 ### 修复
 
+- 修复 `parseDependencyFile` 解析带 `@scope/pkg` 前缀的包名与带反引号/加粗/附加说明文字的锁定版本行被错误按首个 `@` 切分的问题。
 - 加固 Git 参数注入防护（`assertSafeGitArg` 与显式 `--` 选项终止符）及 `matchesCascadeAllowlist` 裸通配符拦截。
 - 修复 `validate --check-merge` 结构化比对基线，阻止保留旧 `## 未发布` 条目或仅改历史版本节绕过门控。
 - 修复 `refresh` 写入真实 `validation_status`、交互式 `push` 确认后结果表输出、空白名单先于外网探测 fail-closed 及 `--check-upgrade` 非法 `--target` 校验。

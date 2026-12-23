@@ -16,6 +16,73 @@ function cleanValue(raw) {
   return stripCellDecorators(String(raw || '').trim());
 }
 
+function stripInlineDecorators(raw) {
+  let s = String(raw || '').trim();
+  while (true) {
+    const prev = s;
+    if (s.startsWith('**') && s.endsWith('**') && s.length > 4 && !s.slice(2, -2).includes('**')) {
+      s = s.slice(2, -2).trim();
+    } else if (s.startsWith('__') && s.endsWith('__') && s.length > 4 && !s.slice(2, -2).includes('__')) {
+      s = s.slice(2, -2).trim();
+    } else if (s.startsWith('`') && s.endsWith('`') && s.length > 2 && !s.slice(1, -1).includes('`')) {
+      s = s.slice(1, -1).trim();
+    }
+    if (s === prev) break;
+  }
+  return s;
+}
+
+function extractLockedVersion(raw) {
+  const trimmed = String(raw || '').trim();
+  const strippedLead = trimmed.replace(/^(?:\*\*|__|`|[\s])+/, '');
+  if (strippedLead.startsWith('未发布')) {
+    return '未发布';
+  }
+  const semverMatch = strippedLead.match(
+    /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?=[\s（(，,;；*`_]|$)/,
+  );
+  if (semverMatch) {
+    return semverMatch[1];
+  }
+  return stripInlineDecorators(trimmed);
+}
+
+function splitUpstreamAndVersion(upstreamRaw) {
+  const raw = String(upstreamRaw || '').trim();
+  if (!raw.includes('@')) return null;
+
+  const spacedAt = /\s+@\s+/.exec(raw);
+  if (spacedAt && spacedAt.index > 0) {
+    const left = raw.slice(0, spacedAt.index).trim();
+    const right = raw.slice(spacedAt.index + spacedAt[0].length).trim();
+    if (left && right) return [left, right];
+  }
+
+  const unwrapped = stripInlineDecorators(raw);
+  if (unwrapped !== raw) {
+    const spacedUnwrapped = /\s+@\s+/.exec(unwrapped);
+    if (spacedUnwrapped && spacedUnwrapped.index > 0) {
+      const left = unwrapped.slice(0, spacedUnwrapped.index).trim();
+      const right = unwrapped.slice(spacedUnwrapped.index + spacedUnwrapped[0].length).trim();
+      if (left && right) return [left, right];
+    }
+  }
+
+  const decoratedMatch = unwrapped.match(/^(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__)\s*@\s*(\S.*)$/);
+  if (decoratedMatch) {
+    return [decoratedMatch[1], decoratedMatch[2]];
+  }
+
+  if (!unwrapped.startsWith('`') && !unwrapped.startsWith('**') && !unwrapped.startsWith('__')) {
+    const plainMatch = unwrapped.match(/^(@?[^@\s]+)\s*@\s*(\S.*)$/);
+    if (plainMatch) {
+      return [plainMatch[1], plainMatch[2]];
+    }
+  }
+
+  return null;
+}
+
 /**
  * 解析子项目顶层 engineering-context/dependencies/<上游名>.md
  */
@@ -40,12 +107,12 @@ export function parseDependencyFile(raw, fileName = '') {
   let upstream_name = '';
   let locked_version = '';
   if (!isPlaceholder(upstreamRaw)) {
-    const cleaned = cleanValue(upstreamRaw);
-    const atMatch = cleaned.match(/^(.+?)\s*@\s*(.+)$/);
-    if (atMatch) {
-      upstream_name = cleanValue(atMatch[1]);
-      locked_version = cleanValue(atMatch[2]);
+    const parts = splitUpstreamAndVersion(upstreamRaw);
+    if (parts) {
+      upstream_name = stripInlineDecorators(parts[0]);
+      locked_version = extractLockedVersion(parts[1]);
     } else {
+      const cleaned = stripInlineDecorators(upstreamRaw);
       upstream_name = cleaned;
       errors.push(`${fileName}: 「上游与当前版本」缺少 @ 版本号（现状：${cleaned}）`);
     }

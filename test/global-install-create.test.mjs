@@ -9,7 +9,7 @@ import {
   saveGlobalWorkspaces,
   uninstallGlobalBulk,
 } from '../cli/lib/global.mjs';
-import { loadRegistry, loadSummary } from '../cli/lib/store.mjs';
+import { ensureEntityLocalSymlink, loadLocalState, loadRegistry, loadSummary } from '../cli/lib/store.mjs';
 import {
   INSTALLER_ENTRY,
   WORKTREE_ROOT,
@@ -337,7 +337,7 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
     }
   });
 
-  it('bulk add 默认 --light、--light/--real 互斥、本机路径有/无 origin 干净克隆且原本地仓零改动', () => {
+  it('bulk add 默认 --light（本机路径软链零侵入 / 远端空壳）、空壳升级软链、软链全周期保护与 --real 干净克隆', () => {
     const sandbox = createTestSandbox('add-local-light-real');
     try {
       const fakeHome = path.join(sandbox, 'fake-home');
@@ -350,7 +350,7 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       const wsDir = path.join(sandbox, 'my-suite');
       assert.equal(runInstalledBulk(fakeBulkHome, ['create', wsDir], { cwd: anywhereDir, homeDir: fakeHome }).code, 0);
 
-      // 1) 准备有 origin 的本地工作树（带未提交文件以检验克隆走 origin 且不动原目录）
+      // 1) 准备有 origin 的本地工作树（带未提交文件以检验软链零侵入与 --real 克隆走 origin）
       const bareOrigin = createBareRepo(sandbox, 'order-svc', {
         'CHANGELOG.md': makeChangelogMd({
           releases: [{ heading: '1.1.0 — 2026-12-20', items: { 新增: ['order api'] } }],
@@ -370,6 +370,14 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       const origStatusBefore = gitExec(['status', '--porcelain'], localWithOrigin);
       const origExcludePath = path.join(localWithOrigin, '.git', 'info', 'exclude');
       const origExcludeBefore = fs.existsSync(origExcludePath) ? fs.readFileSync(origExcludePath, 'utf8') : '';
+
+      const assertOrigUntouched = () => {
+        assert.ok(fs.existsSync(path.join(localWithOrigin, '.git')), '原本地仓必须完好');
+        assert.equal(fs.readFileSync(path.join(localWithOrigin, 'local-untracked.txt'), 'utf8'), 'keep-untouched');
+        assert.equal(fs.existsSync(path.join(localWithOrigin, '.bulk')), false, '原本地仓绝不能被写入 .bulk');
+        assert.equal(gitExec(['status', '--porcelain'], localWithOrigin), origStatusBefore);
+        assert.equal(fs.existsSync(origExcludePath) ? fs.readFileSync(origExcludePath, 'utf8') : '', origExcludeBefore);
+      };
 
       // 1a) --light --real 互斥报错
       const mutErr = runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'add', localWithOrigin, '--light', '--real'], {
@@ -406,26 +414,204 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       assert.equal(missingGroupVal.code, 1);
       assert.match(missingGroupVal.stderr, /--group 缺少有效值/);
 
-      // 1c) 默认（无 --real）add 本机仓 => light: true，提取双文件但不克隆源码、不动原目录
+      // 1c) 默认（无 --real）add 本机仓 => light: true，目录软链指向原目录、原目录零侵入、extract_mode: local
       const addLightLocal = runInstalledBulk(
         fakeBulkHome,
         ['-w', 'my-suite', 'add', localWithOrigin, '--group', 'light-grp', '--id', 'order-light'],
         { cwd: anywhereDir, homeDir: fakeHome },
       );
       assert.equal(addLightLocal.code, 0, addLightLocal.stderr);
+      assert.match(addLightLocal.stdout, /order-light\(light-grp@main,light-symlink\)/);
       const reg1 = loadRegistry(wsDir);
       const eLight = reg1.repos.find((r) => r.id === 'order-light');
       assert.equal(eLight?.light, true);
       assert.equal(eLight?.git_url, bareOrigin);
-      assert.equal(fs.existsSync(path.join(wsDir, 'light-grp', 'order-light', '.git')), false);
-      assert.equal(loadSummary(wsDir).entities['order-light']?.current_version, '1.1.0');
-      // pull 也不会克隆默认轻量实体
-      assert.equal(runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'pull'], { cwd: anywhereDir, homeDir: fakeHome }).code, 0);
-      assert.equal(fs.existsSync(path.join(wsDir, 'light-grp', 'order-light', '.git')), false);
 
-      // 移除轻量化记录，改为 --real 接入
+      const lightLinkPath = path.join(wsDir, 'light-grp', 'order-light');
+      assert.equal(fs.lstatSync(lightLinkPath).isSymbolicLink(), true, '默认 --light 本机路径应创建目录软链');
+      assert.equal(fs.realpathSync(lightLinkPath), fs.realpathSync(localWithOrigin));
+      assert.equal(loadLocalState(wsDir).entities['order-light']?.local_link, fs.realpathSync(localWithOrigin));
+      assert.equal(loadSummary(wsDir).entities['order-light']?.current_version, '1.1.0');
+      assert.equal(loadSummary(wsDir).entities['order-light']?.extract_mode, 'local');
+      assertOrigUntouched();
+
+      // refresh / validate / nav 均正常、保留 local_link 且不动原目录
+      writeValidProfile(wsDir, 'order-light', '订单轻量软链服务');
+      assert.equal(runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'refresh'], { cwd: anywhereDir, homeDir: fakeHome }).code, 0);
+      assert.equal(loadLocalState(wsDir).entities['order-light']?.local_link, fs.realpathSync(localWithOrigin));
+      assert.equal(runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'validate'], { cwd: anywhereDir, homeDir: fakeHome }).code, 0);
+      const navLight = runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'nav', 'order-light'], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.equal(navLight.code, 0, navLight.stderr);
+      assert.match(navLight.stdout, /订单轻量软链服务/);
+      assertOrigUntouched();
+
+      // group move 仅移动软链（即使原目录有未提交文件也不阻断），且不动原目录
+      const moveLight = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'group', 'move', 'order-light', 'moved-grp/sub'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(moveLight.code, 0, moveLight.stderr);
+      assert.equal(fs.existsSync(lightLinkPath), false);
+      const movedLinkPath = path.join(wsDir, 'moved-grp', 'sub', 'order-light');
+      assert.equal(fs.lstatSync(movedLinkPath).isSymbolicLink(), true);
+      assert.equal(fs.realpathSync(movedLinkPath), fs.realpathSync(localWithOrigin));
+      assertOrigUntouched();
+
+      // 自引用软链环保护：误传工作区内软链路径自身执行 bulk add 绝不破坏原软链，且直接自链返回 ok:false
+      const selfAddRes = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'add', movedLinkPath],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(selfAddRes.code, 0, selfAddRes.stderr);
+      assert.equal(fs.lstatSync(movedLinkPath).isSymbolicLink(), true);
+      assert.equal(fs.realpathSync(movedLinkPath), fs.realpathSync(localWithOrigin));
+      assert.equal(loadLocalState(wsDir).entities['order-light']?.local_link, fs.realpathSync(localWithOrigin));
+
+      const selfLoopRes = ensureEntityLocalSymlink(
+        wsDir,
+        { id: 'self-loop', group: '' },
+        path.join(wsDir, 'self-loop'),
+      );
+      assert.equal(selfLoopRes.ok, false);
+      assert.match(selfLoopRes.error, /自身路径/);
+
+      // pull 保持软链原样与 local_link，不动原目录
+      const pullLight = runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'pull'], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.equal(pullLight.code, 0, pullLight.stderr);
+      assert.equal(fs.lstatSync(movedLinkPath).isSymbolicLink(), true);
+      assert.equal(loadLocalState(wsDir).entities['order-light']?.local_link, fs.realpathSync(localWithOrigin));
+      assertOrigUntouched();
+
+      // push 安全跳过软链轻量实体
+      const pushLight = runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'push', '--yes'], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.equal(pushLight.code, 0, pushLight.stderr);
+      assert.match(pushLight.stdout, /order-light.*轻量模式/);
+      assertOrigUntouched();
+
+      // pull --materialize --entity 仅移除软链并克隆独立实仓，清除 local_link，原本地目录完好无损
+      const matLight = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'pull', '--materialize', '--entity', 'order-light'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(matLight.code, 0, matLight.stderr);
+      assert.equal(fs.lstatSync(movedLinkPath).isSymbolicLink(), false, '--materialize 后应为独立实仓而非软链');
+      assert.ok(fs.existsSync(path.join(movedLinkPath, '.git')));
+      assert.equal(fs.existsSync(path.join(movedLinkPath, 'local-untracked.txt')), false, '实仓应从 origin 独立克隆');
+      assert.equal(loadRegistry(wsDir).repos.find((r) => r.id === 'order-light')?.light, false);
+      assert.equal(loadLocalState(wsDir).entities['order-light']?.local_link, undefined, '实体化成功后应清除 local_link');
+      assertOrigUntouched();
+
+      // 移除该实体并清理实仓目录
       assert.equal(
         runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'remove', 'order-light'], { cwd: anywhereDir, homeDir: fakeHome }).code,
+        0,
+      );
+      fs.rmSync(movedLinkPath, { recursive: true, force: true });
+
+      // 1c-2) 远端裸仓 URL 默认 --light 仍建空壳（非软链）；对已登记空壳实体再执行 bulk add <本机路径> 自动升级为软链；remove 仅删软链不删原目录
+      const addRemoteLight = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'add', bareOrigin, '--group', 'upgrade-grp', '--id', 'order-stub'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(addRemoteLight.code, 0, addRemoteLight.stderr);
+      const stubPath = path.join(wsDir, 'upgrade-grp', 'order-stub');
+      assert.equal(fs.lstatSync(stubPath).isSymbolicLink(), false, '远端 URL 默认 --light 应建空壳目录而非软链');
+      assert.equal(fs.existsSync(path.join(stubPath, '.git')), false);
+
+      const upgradeToLink = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'add', localWithOrigin],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(upgradeToLink.code, 0, upgradeToLink.stderr);
+      assert.match(upgradeToLink.stdout, /已就地升级实体 order-stub 为本机软链/);
+      assert.match(upgradeToLink.stderr, /已软链本机目录/);
+      assert.equal(fs.lstatSync(stubPath).isSymbolicLink(), true, '重复 add 本机路径应将空壳升级为软链');
+      assert.equal(fs.realpathSync(stubPath), fs.realpathSync(localWithOrigin));
+      assert.equal(loadSummary(wsDir).entities['order-stub']?.extract_mode, 'local');
+      assertOrigUntouched();
+
+      // remove 软链实体仅删除软链本身，原本地目录完好无损
+      const rmLink = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'remove', 'order-stub'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(rmLink.code, 0, rmLink.stderr);
+      assert.equal(fs.existsSync(stubPath), false, 'remove 应删除软链本身');
+      assertOrigUntouched();
+
+      // 1c-3) 首次 add 本机路径但提取失败（远端不可达 + 指定不存在分支）时仍保留 local_link
+      const localExtractFail = path.join(sandbox, 'dev-repos', 'offline-svc');
+      fs.mkdirSync(localExtractFail, { recursive: true });
+      gitExec(['init', '--initial-branch=main'], localExtractFail);
+      fs.writeFileSync(path.join(localExtractFail, 'CHANGELOG.md'), makeChangelogMd());
+      gitExec(['add', '-A'], localExtractFail);
+      gitExec(['commit', '-m', 'init offline'], localExtractFail);
+      gitExec(['remote', 'add', 'origin', path.join(sandbox, 'remotes', 'missing-origin.git')], localExtractFail);
+
+      const addExtractFail = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'add', localExtractFail, '--branch', 'no-such-branch', '--id', 'offline-svc'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(addExtractFail.code, 0, addExtractFail.stderr);
+      assert.match(addExtractFail.stderr, /提取跳过/);
+      assert.equal(fs.lstatSync(path.join(wsDir, 'offline-svc')).isSymbolicLink(), true);
+      assert.equal(loadLocalState(wsDir).entities['offline-svc']?.local_link, fs.realpathSync(localExtractFail));
+      assert.equal(fs.existsSync(path.join(localExtractFail, '.bulk')), false);
+      assert.equal(
+        runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'remove', 'offline-svc'], { cwd: anywhereDir, homeDir: fakeHome }).code,
+        0,
+      );
+
+      // 1c-4) pull --materialize 克隆失败回滚：lsRemoteHead 成功但 git clone 失败时原软链、local_link 完好且暂存目录已清理
+      const bareFailClone = createBareRepo(sandbox, 'fail-clone-svc', {
+        'CHANGELOG.md': makeChangelogMd({ releases: [{ heading: '1.0.0 — 2026-12-20', items: { 新增: ['init'] } }] }),
+      });
+      const localFailClone = path.join(sandbox, 'dev-repos', 'fail-clone-svc');
+      gitExec(['clone', bareFailClone, localFailClone], sandbox);
+      assert.equal(
+        runInstalledBulk(
+          fakeBulkHome,
+          ['-w', 'my-suite', 'add', localFailClone, '--id', 'fail-clone-svc'],
+          { cwd: anywhereDir, homeDir: fakeHome },
+        ).code,
+        0,
+      );
+      const failLinkPath = path.join(wsDir, 'fail-clone-svc');
+      assert.equal(fs.lstatSync(failLinkPath).isSymbolicLink(), true);
+
+      // 破坏远端 bare 仓 refs/heads/main 指向不存在的对象 SHA：ls-remote 仍成功，但 git clone 必失败
+      const packedRefs = path.join(bareFailClone, 'packed-refs');
+      if (fs.existsSync(packedRefs)) fs.unlinkSync(packedRefs);
+      fs.writeFileSync(
+        path.join(bareFailClone, 'refs', 'heads', 'main'),
+        '1111111111111111111111111111111111111111\n',
+      );
+
+      const matFail = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'pull', '--materialize', '--entity', 'fail-clone-svc'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(matFail.code, 0, matFail.stderr);
+      assert.match(matFail.stdout, /fail-clone-svc.*skipped_error/);
+      assert.equal(fs.lstatSync(failLinkPath).isSymbolicLink(), true, '克隆失败后原软链必须保持完好');
+      assert.equal(fs.realpathSync(failLinkPath), fs.realpathSync(localFailClone));
+      assert.equal(loadLocalState(wsDir).entities['fail-clone-svc']?.local_link, fs.realpathSync(localFailClone));
+      assert.equal(loadRegistry(wsDir).repos.find((r) => r.id === 'fail-clone-svc')?.light, true);
+      assert.equal(fs.existsSync(path.join(localFailClone, '.bulk')), false);
+      const wsTmpEntries = fs.existsSync(path.join(wsDir, '.tmp'))
+        ? fs.readdirSync(path.join(wsDir, '.tmp')).filter((n) => n.startsWith('materialize-'))
+        : [];
+      assert.equal(wsTmpEntries.length, 0, '.tmp 中不得残留 materialize 暂存目录');
+      assert.equal(
+        runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'remove', 'fail-clone-svc'], { cwd: anywhereDir, homeDir: fakeHome }).code,
         0,
       );
 
@@ -437,6 +623,7 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       );
       assert.equal(addRealOrigin.code, 0, addRealOrigin.stderr);
       const clonedDir = path.join(wsDir, 'services', 'core', 'order-svc');
+      assert.equal(fs.lstatSync(clonedDir).isSymbolicLink(), false);
       assert.ok(fs.existsSync(path.join(clonedDir, '.git')));
       assert.ok(fs.existsSync(path.join(clonedDir, 'src', 'app.js')));
       // 克隆来源为 origin，所以不含原本地目录未追踪文件
@@ -445,9 +632,7 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       assert.equal(fs.lstatSync(path.join(clonedDir, '.bulk')).isSymbolicLink(), true);
 
       // 验证原本地仓零改动（无 .bulk、无 exclude 改动、git status 完全一致）
-      assert.equal(fs.existsSync(path.join(localWithOrigin, '.bulk')), false);
-      assert.equal(gitExec(['status', '--porcelain'], localWithOrigin), origStatusBefore);
-      assert.equal(fs.existsSync(origExcludePath) ? fs.readFileSync(origExcludePath, 'utf8') : '', origExcludeBefore);
+      assertOrigUntouched();
 
       // 2) 无 origin 的纯本地 Git 仓库 + --real => 从本机路径克隆，原目录零改动
       const localNoOrigin = path.join(sandbox, 'dev-repos', 'local-only-lib');

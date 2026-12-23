@@ -8,7 +8,7 @@ authority_refs:
   - 'repo_bulk 集中定位卡 .bulk/repos/<id>/profile.md（≤5,000 字符含标点空白、固定一句话定位字段）'
   - 'repo_bulk 嵌套仓库组、保留名、全局唯一实体 ID 与跨组移动保护规则'
   - 'repo_bulk 极简双文件提取（engineering-context/dependencies/*.md 顶层与 CHANGELOG.md）与双层脱敏状态隔离（.bulk/summary.yaml vs .bulk/.local/state.yaml）'
-  - 'repo_bulk 核心引擎子命令：group / remove / archive / unarchive / pull / push / refresh / validate / nav / export-deps-draft（全局安装与 add 默认轻量修订见 2026-12-22-repo-bulk-global-cli-eng-spec.md）'
+  - 'repo_bulk 核心引擎子命令：group / remove / archive / unarchive / pull / push / refresh / validate / nav / export-deps-draft（全局安装与 add 默认轻量修订见 2026-12-22-repo-bulk-global-cli-eng-spec.md；本机路径默认 --light 软链修订见 2026-12-23-light-local-symlink-lean-change-spec.md）'
   - 'repo_bulk/AGENTS.md 集群多 Agent 三档组织（L1/L2/L3）、轻量上下行交接与跨仓合并闸原则'
 ---
 
@@ -82,15 +82,15 @@ authority_refs:
 | FR-002 | `repo_bulk/AGENTS.md` MUST 包含 `dw-workflow` 标记块与完整的 L1/L2/L3 集群多 Agent 协作原则、项目固有专家直接 Launch 原则、轻量上下行交接格式、不横向互启约束及跨仓合并闸 |
 | FR-003 | 子项目定位卡 MUST 集中保存于 `.bulk/repos/<id>/profile.md`（不写入子项目仓内），MUST 含固定 `- 一句话定位：` 字段且全文字符数 ≤5,000（含标点空白） |
 | FR-004 | `group` 命令 MUST 支持任意深度嵌套逻辑组（`create` / `list` / `move`），强制顶层保留名校验（所有 `.` 开头项及 `docs`/`engineering-context`/`AGENTS.md`/`README.md`/`GEMINI.md`/`CHANGELOG.md`）、禁止 `..`/绝对路径/源码目录内嵌组/同级重名 |
-| FR-005 | `group move` 遇到目标实体存在未提交改动或活跃开发 worktree 时 MUST 阻止移动；移动成功 MUST 保持实体 ID、定位卡与依赖不变，并自动同步子仓 `.bulk` 软链相对深度 |
+| FR-005 | `group move` 遇到实仓目标实体存在未提交改动或活跃开发 worktree 时 MUST 阻止移动；移动成功 MUST 保持实体 ID、定位卡与依赖不变，实仓自动同步子仓 `.bulk` 软链相对深度；本机软链实体仅移动软链本身，不阻断原目录工作态、不向原目录写 `.bulk` |
 | FR-006 | `add` MUST 校验并拒绝含明文账号/Token 的仓库地址、按 `(normalized_url, branch)` 消除 SSH/HTTPS 差异实现幂等去重、强制实体 ID 全局唯一并将分支 `/` 转为 `-`、支持同仓多分支分身与 `--light`/`--real` 模式（默认 `--light` 与本机路径规则见 `2026-12-22-repo-bulk-global-cli-eng-spec.md` FR-005/006）、重 `add` 命中本地已有目录时远端一致接管否则拒绝 |
 | FR-007 | `add` 与 `refresh` MUST 仅从子项目目标分支定向提取 2 类文件：`engineering-context/dependencies/*.md`（仅顶层，忽略子目录事实卡）与仓库根 `CHANGELOG.md`，不扫描开发期临时分支与 worktree |
 | FR-008 | `add` 发现未登记的作用域内依赖（未写分支默认上游主分支）时 MUST 执行白名单校验（白名单为空 fail-closed 拒绝级联并提示）；通过后自动级联引入至工作区根目录，遇循环依赖立即终止标红、遇无权限建空壳停该支递归、遇不存在分支告警中止、遇已归档保持归档并告警 |
-| FR-009 | `remove` MUST 删除 `.bulk/` 登记与集中定位卡、默认保留本地源码目录并在仍被活跃实体依赖时告警；`archive` / `unarchive` MUST 支持归档下线与重新激活 |
+| FR-009 | `remove` MUST 删除 `.bulk/` 登记与集中定位卡并在仍被活跃实体依赖时告警；实仓保留本地源码目录，本机软链实体仅移除软链本身、绝不删除原本地目录；`archive` / `unarchive` MUST 支持归档下线与重新激活 |
 | FR-010 | 共享 `.bulk/summary.yaml` 与 `.bulk/STATUS.md` MUST 对所有子项目统一仅存脱敏结构化摘要（一句话定位、当前版本、扇入/扇出依赖边、按版本含 `## 未发布` 索引的公开不兼容变更摘要、漂移与校验状态），严禁存储源码与内部调用点（`文件:行`）；本机无权限状态 MUST 仅记于 `.bulk/.local/state.yaml` 且绝不覆写共享摘要 |
 | FR-011 | `pull` MUST 支持全量或按 `--group` 递归，仅拉取当前账号有权限的非轻量实体；轻量实体默认仅刷新元信息不拉源码（需显式 `--materialize`）；无权限非交互跳过留空壳；脏工作区、非目标分支、冲突、超时、已归档均安全跳过并输出分类汇总；页头只读提醒 `repo_bulk` 自身是否落后远端 |
-| FR-012 | `push` MUST 支持全量或按 `--group` 递归，先执行本地校验并输出含「本地校验状态（通过/告警/失败）」的预检清单；校验失败项默认标红跳过（需 `--force-invalid` 才推）；非交互无 `--yes` 仅输出预检安全退出；跳过脏工作区、非目标分支、远端领先、保护分支（`merge-gate="pr"` / `.bulk/` 显式清单 / 远端拒收）、已归档、空壳与无权限实体 |
-| FR-013 | `refresh` MUST 重建空壳与 `.bulk` 软链（及 `.git/info/exclude`）、按权限刷新双文件摘要并重算漂移与校验状态，页头只读提醒元仓是否落后远端；`.bulk/hooks/post-merge` 调 `refresh --quiet` |
+| FR-012 | `push` MUST 支持全量或按 `--group` 递归，先执行本地校验并输出含「本地校验状态（通过/告警/失败）」的预检清单；校验失败项默认标红跳过（需 `--force-invalid` 才推）；非交互无 `--yes` 仅输出预检安全退出；跳过脏工作区、非目标分支、远端领先、保护分支（`merge-gate="pr"` / `.bulk/` 显式清单 / 远端拒收）、已归档、轻量（本机软链实体/空壳）与无权限实体 |
+| FR-013 | `refresh` MUST 重建空壳与 `.bulk` 软链（遇本机软链实体跳过、绝不向原目录写入 `.bulk` 或 `.git/info/exclude`）、按权限刷新双文件摘要并重算漂移与校验状态，页头只读提醒元仓是否落后远端；`.bulk/hooks/post-merge` 调 `refresh --quiet` |
 | FR-014 | `validate` 默认校验 MUST 覆盖：定位卡存在/一句话定位/≤5K、依赖声明必填项/作用域/凭据/版本范围、子项目 `.gitignore` 误忽略依赖目录检测、本地完整源码/单仓 CI 构建清单（`package.json`/`go.mod`/`pyproject.toml`/`pom.xml`）版本漂移提醒（空壳/远端跳过）、循环依赖、归档实体被依赖；支持 `transitional` 按仓降级非安全类错误为告警（永不降级循环依赖与凭据泄露） |
 | FR-015 | `validate` MUST 解析 `docs/ARCHITECTURE.md` 固定表头「预期项目间依赖表」比对实际依赖边（默认漂移告警、`--strict` 阻断；缺表默认提示跳过、`--strict` 报错）；`export-deps-draft` MUST 提供只读草稿导出 |
 | FR-016 | `validate --check-merge` MUST 无条件对齐 `dw-system` 校验本次变更在 `## 未发布` 新增至少 1 条且 `不兼容` 含接口名与旧/新/迁移，并支持 `merge-gate="pr"` 已备好发版件或发版提交时改核对新版本节且允许顶部 `## 未发布` 为空 |
@@ -171,7 +171,7 @@ updated_at: '2026-12-22'
   - **绝不包含 `call_sites`、`文件:行` 或任何源码片段！**
 - `.bulk/.local/state.yaml`（gitignored）：
   - `updated_at`
-  - `entities`: `{ <id>: { access: 'ok'|'no_access'|'unreachable'|'branch_not_found', checked_at, error } }`
+  - `entities`: `{ <id>: { local_link?: '<本机软链目标绝对路径>', access: 'ok'|'no_access'|'unreachable'|'branch_not_found', checked_at, error } }`
 
 ### 2.5 `docs/ARCHITECTURE.md` 固定表头预期项目间依赖表
 
@@ -184,13 +184,13 @@ updated_at: '2026-12-22'
 |---|---|---|---|
 | `group create <path>` | 嵌套组相对路径 | 校验合法性并建目录 | 0 / 1 |
 | `group list` | — | 树形打印组与旗下实体 | 0 |
-| `group move <id> <group>` | 实体 ID 与目标组（`/` 或 `""` 表根层） | 脏/worktree 校验 → 移动目录 → 刷新 `.bulk` 软链与元数据 | 0 / 1 |
-| `add <path\|url>` | `[--group <p>] [--branch <b>] [--id <id>] [--light \| --real] [--transitional] [--no-cascade]`（默认 `--light`，详见 `2026-12-22-repo-bulk-global-cli-eng-spec.md`） | 凭据检查 → 去重 → 接管/建空壳/实仓克隆 → 双文件提取 → 定位卡 → 白名单级联 → 刷新摘要 | 0 / 1 |
-| `remove <id>` | 实体 ID | 删登记与定位卡、留源码、依赖告警 | 0 / 1 |
+| `group move <id> <group>` | 实体 ID 与目标组（`/` 或 `""` 表根层） | 实仓脏/worktree 校验 → 移动目录并刷新 `.bulk` 软链；本机软链实体直接移动软链且不改原目录 → 同步定位卡与摘要 | 0 / 1 |
+| `add <path\|url>` | `[--group <p>] [--branch <b>] [--id <id>] [--light \| --real] [--transitional] [--no-cascade]`（默认 `--light`，详见 `2026-12-22-repo-bulk-global-cli-eng-spec.md` 与 `2026-12-23-light-local-symlink-lean-change-spec.md`） | 凭据检查 → 去重 → 接管/建空壳/本机软链（或空壳升级软链）/实仓克隆 → 双文件提取 → 定位卡 → 白名单级联 → 刷新摘要 | 0 / 1 |
+| `remove <id>` | 实体 ID | 删登记与定位卡、实仓留源码/本机软链实体仅删软链、依赖告警 | 0 / 1 |
 | `archive <id>` / `unarchive <id>` | 实体 ID | 切换 `archived` 状态并刷新 | 0 / 1 |
-| `pull` | `[--group <p>] [--entity <id>] [--materialize] [--timeout <s>] [--source <local\|ci>]` | 元仓落后只读提示 → 按权限局部克隆/快进 → 分类汇总 → 刷新 | 0 / 1 |
-| `push` | `[--group <p>] [--entity <id>] [--yes] [--force-invalid] [--timeout <s>]` | 预检（含本地校验状态）→ 非交互无 `--yes` 安全退出 → 确认后推送并分类汇总 | 0 / 1 |
-| `refresh` | `[--group <p>] [--source <local\|ci>] [--quiet]` | 元仓落后只读提示 → 补空壳与软链 → 双文件提取 → 重算脱敏摘要与 `STATUS.md` | 0 / 1 |
+| `pull` | `[--group <p>] [--entity <id>] [--materialize] [--timeout <s>] [--source <local\|ci>]` | 元仓落后只读提示 → 本机软链实体默认仅刷元信息、`--materialize` 原子克隆替换软链 → 按权限局部克隆/快进 → 分类汇总 → 刷新 | 0 / 1 |
+| `push` | `[--group <p>] [--entity <id>] [--yes] [--force-invalid] [--timeout <s>]` | 预检（含本地校验状态，跳过轻量本机软链/空壳）→ 非交互无 `--yes` 安全退出 → 确认后推送并分类汇总 | 0 / 1 |
+| `refresh` | `[--group <p>] [--source <local\|ci>] [--quiet]` | 元仓落后只读提示 → 补空壳与软链（跳过本机软链实体） → 双文件提取 → 重算脱敏摘要与 `STATUS.md` | 0 / 1 |
 | `validate` | `[--group <p>] [--entity <id>] [--strict] [--check-merge <t>] [--check-release <t>] [--check-upgrade <d> --upstream <u> [--target <v>]] [--upstream-impact <u>] [--base <ref>]` | 纯程序化全量校验 / 上游合入与发版门 / 下游五步升级 / 上游 Spec 影响面 | 0（通过/告警）/ 1（阻断） |
 | `nav [query]` | `[--group <p>]` | Layer 1 极简总索引 或 Layer 2 1～2 跳明细 + 完整定位卡 | 0 / 1 |
 | `export-deps-draft` | `[--group <p>]` | 只读输出标准 Markdown 预期项目间依赖表草稿 | 0 |
