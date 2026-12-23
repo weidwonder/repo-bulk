@@ -1,6 +1,8 @@
 #!/bin/sh
 # repo_bulk post-merge hook: git pull 后自动刷新空壳目录、.bulk 软链与脱敏摘要
-ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-if [ -f "$ROOT/.bulk/scripts/bulk.mjs" ]; then
-  node "$ROOT/.bulk/scripts/bulk.mjs" refresh --quiet || true
+BULK_BIN="${BULK_HOME:-$HOME/.bulk}/bin/bulk"
+if command -v bulk >/dev/null 2>&1; then
+  bulk refresh --quiet || true
+elif [ -x "$BULK_BIN" ]; then
+  "$BULK_BIN" refresh --quiet || true
 fi

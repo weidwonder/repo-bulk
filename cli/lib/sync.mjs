@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
 import {
   extractAndUpdateSummary,
   extractEntityTwoFiles,
@@ -21,8 +20,10 @@ import {
   runGit,
   sanitizeBranchForId,
 } from './git.mjs';
+import { resolveUserHome } from './global.mjs';
 import { parseAgentsMergeGate, parseDependencyFile } from './parsers.mjs';
 import {
+  askYesNo,
   ensureGitExcludeBulk,
   ensureStubAndBulkLink,
   entityAbsDir,
@@ -261,8 +262,103 @@ function checkDirCollisionWithGroups(registry, newEntity) {
   return null;
 }
 
+function isNetworkGitUrl(raw) {
+  const s = String(raw || '').trim();
+  if (s.includes('://')) return true;
+  if (/^[^@/\\]+@[^:/\\]+:.+/.test(s)) return true;
+  return false;
+}
+
+function expandTildePath(raw) {
+  const s = String(raw || '').trim();
+  if (s === '~') return resolveUserHome();
+  if (s.startsWith('~/') || s.startsWith('~\\')) {
+    return path.join(resolveUserHome(), s.slice(2));
+  }
+  return s;
+}
+
 /**
- * 精准登记子项目（支持嵌套组、分身、轻量模式、本地接管与白名单保护自动级联引入）。
+ * 解析 add 输入：区分本机 Git 工作树路径（只读读取 origin 与当前分支，绝不改原目录）、
+ * 本地裸仓库路径与远端 Git 地址。
+ */
+async function resolveAddInput(rawInput, cwd, { timeoutMs }) {
+  const safeInput = assertSafeGitArg(rawInput, '仓库地址或本机路径');
+
+  if (!isNetworkGitUrl(safeInput)) {
+    const expanded = expandTildePath(safeInput);
+    const absPath = path.resolve(cwd || process.cwd(), expanded);
+    if (fs.existsSync(absPath)) {
+      const st = fs.statSync(absPath);
+      if (!st.isDirectory()) {
+        return {
+          ok: false,
+          error: `本地路径不是目录或有效 Git 仓库：${absPath}`,
+        };
+      }
+      if (st.isDirectory()) {
+        if (fs.existsSync(path.join(absPath, '.git'))) {
+          const info = await getLocalRepoInfo(absPath, { timeoutMs });
+          const localBranch = info.branch && info.branch !== 'HEAD' ? info.branch : null;
+          if (info.remote_url) {
+            const safeOrigin = assertSafeGitArg(info.remote_url, '本地仓库 origin 地址');
+            if (hasCredentialsInUrl(safeOrigin)) {
+              return {
+                ok: false,
+                error: `拒绝登记：本地仓库 ${absPath} 的 origin 地址含明文账号/密码/Token 凭据：${safeOrigin}`,
+              };
+            }
+            return {
+              ok: true,
+              gitUrl: safeOrigin,
+              localSourceDir: absPath,
+              localBranch,
+              hasOrigin: true,
+            };
+          }
+          return {
+            ok: true,
+            gitUrl: absPath,
+            localSourceDir: absPath,
+            localBranch,
+            hasOrigin: false,
+          };
+        }
+        if (fs.existsSync(path.join(absPath, 'HEAD')) && fs.existsSync(path.join(absPath, 'objects'))) {
+          return {
+            ok: true,
+            gitUrl: absPath,
+            localSourceDir: null,
+            localBranch: null,
+            hasOrigin: false,
+          };
+        }
+        return {
+          ok: false,
+          error: `本地路径 ${absPath} 不是有效的 Git 仓库（缺少 .git 目录）。`,
+        };
+      }
+    }
+  }
+
+  if (hasCredentialsInUrl(safeInput)) {
+    return {
+      ok: false,
+      error: `拒绝登记含明文账号/密码/Token 凭据的仓库地址：${safeInput}`,
+    };
+  }
+
+  return {
+    ok: true,
+    gitUrl: safeInput,
+    localSourceDir: null,
+    localBranch: null,
+    hasOrigin: false,
+  };
+}
+
+/**
+ * 精准登记子项目（支持本机路径或 Git 地址、默认 --light、显式 --real 立即克隆、嵌套组、分身、本地接管与白名单保护自动级联引入）。
  */
 export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
   const warnings = [];
@@ -270,21 +366,26 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
   const config = loadConfig(workspaceRoot);
   const timeoutMs = (opts.timeout || config.sync.timeout_seconds || 30) * 1000;
 
-  let gitUrl;
+  if (opts.light && opts.real) {
+    return {
+      ok: false,
+      error: '--light 与 --real 参数互斥，不能同时传入。',
+      warnings,
+      added,
+    };
+  }
+  const effectiveLight = opts.real ? false : true;
+
+  let resolvedInput;
   try {
-    gitUrl = assertSafeGitArg(rawUrl, '仓库地址');
     if (opts.branch) assertSafeGitArg(opts.branch, '目标分支');
+    resolvedInput = await resolveAddInput(rawUrl, opts.cwd || process.cwd(), { timeoutMs });
   } catch (err) {
     return { ok: false, error: err.message, warnings, added };
   }
 
-  if (hasCredentialsInUrl(gitUrl)) {
-    return {
-      ok: false,
-      error: `拒绝登记含明文账号/密码/Token 凭据的仓库地址：${gitUrl}`,
-      warnings,
-      added,
-    };
+  if (!resolvedInput.ok) {
+    return { ok: false, error: resolvedInput.error, warnings, added };
   }
 
   const registry = loadRegistry(workspaceRoot);
@@ -297,9 +398,11 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
     group = '',
     explicitBranch = null,
     explicitId = null,
-    light = false,
+    light = true,
     transitional = false,
     isCascade = false,
+    localSourceDir = null,
+    localBranch = null,
     ancestors = new Set(),
   }) {
     let safeUrl;
@@ -326,9 +429,9 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
     const normUrl = normalizeGitUrl(safeUrl);
     const probe = await probeDefaultBranch(safeUrl, { timeoutMs });
     let remoteAccessStatus = probe.ok ? 'ok' : probe.status;
-    const defaultBranch = probe.ok && probe.branch ? probe.branch : 'main';
+    const defaultBranch = probe.ok && probe.branch ? probe.branch : (localBranch || 'main');
     const branch = explicitBranch || defaultBranch;
-    const isDefaultBranch = probe.ok ? branch === defaultBranch : !explicitBranch || branch === 'main';
+    const isDefaultBranch = probe.ok ? branch === defaultBranch : !explicitBranch || branch === defaultBranch;
 
     if (probe.ok && explicitBranch) {
       const headProbe = await lsRemoteHead(safeUrl, branch, { timeoutMs });
@@ -417,7 +520,7 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
       if (fs.existsSync(path.join(targetDir, '.git'))) {
         const localInfo = await getLocalRepoInfo(targetDir, { timeoutMs });
         const localNorm = normalizeGitUrl(localInfo.remote_url || '');
-        if (localNorm && localNorm === normUrl) {
+        if ((localNorm && localNorm === normUrl) || (localSourceDir && path.resolve(localSourceDir) === path.resolve(targetDir))) {
           tookOver = true;
           warnings.push(`[接管本地目录] ${entityRelDir(newEntity)} 远端地址一致，已直接接管。`);
         } else {
@@ -457,6 +560,37 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
       saveLocalState(workspaceRoot, localState);
       warnings.push(`[无权限空壳] ${newEntity.id} 无远端访问权限，已保留空壳并停止该支递归。`);
       return { ok: true, entity: newEntity, noAccess: true };
+    }
+
+    // 显式 --real（非轻量）且未本地接管时，立即干净克隆进项目集目录（绝不改动原本地目录）
+    if (!tookOver && !newEntity.light) {
+      if (fs.existsSync(targetDir)) {
+        removeBulkLinkIfPresent(targetDir);
+        const rest = fs.readdirSync(targetDir);
+        if (rest.length === 0) {
+          fs.rmdirSync(targetDir);
+        }
+      }
+      fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+      const cloneRes = await runGit(['clone', '--branch', branch, '--', safeUrl, targetDir], { timeoutMs });
+      if (!cloneRes.ok) {
+        const st = classifyGitError(cloneRes.stderr, cloneRes.killed);
+        ensureStubAndBulkLink(workspaceRoot, newEntity);
+        const localState = loadLocalState(workspaceRoot);
+        localState.entities[newEntity.id] = {
+          access: st,
+          checked_at: new Date().toISOString(),
+          error: cloneRes.stderr.trim() || st,
+        };
+        saveLocalState(workspaceRoot, localState);
+        warnings.push(`[克隆降级空壳] ${newEntity.id} 克隆失败（${st}），已保留空壳：${cloneRes.stderr.trim()}`);
+        if (st === 'no_access') {
+          return { ok: true, entity: newEntity, noAccess: true };
+        }
+      } else {
+        ensureStubAndBulkLink(workspaceRoot, newEntity);
+        ensureGitExcludeBulk(targetDir);
+      }
     }
 
     const extracted = await extractEntityTwoFiles(workspaceRoot, newEntity, { timeoutMs });
@@ -538,7 +672,7 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
           group: '',
           explicitBranch: parsed.branch || null,
           explicitId: null,
-          light: false,
+          light: effectiveLight,
           transitional: false,
           isCascade: true,
           ancestors: nextAncestors,
@@ -549,13 +683,15 @@ export async function addEntity(workspaceRoot, rawUrl, opts = {}) {
     return { ok: true, entity: newEntity };
   }
 
-  const primary = await registerOne(gitUrl, {
+  const primary = await registerOne(resolvedInput.gitUrl, {
     group: gv.group,
     explicitBranch: opts.branch || null,
     explicitId: opts.id || null,
-    light: Boolean(opts.light),
+    light: effectiveLight,
     transitional: Boolean(opts.transitional),
     isCascade: false,
+    localSourceDir: resolvedInput.localSourceDir,
+    localBranch: resolvedInput.localBranch,
     ancestors: new Set(),
   });
 
@@ -918,17 +1054,6 @@ function isProtectedBranchLocally(workspaceRoot, entity, config) {
     }
   }
   return { protected: false, reason: null };
-}
-
-function askYesNo(promptText) {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    rl.question(promptText, (ans) => {
-      rl.close();
-      const s = String(ans || '').trim().toLowerCase();
-      resolve(s === 'y' || s === 'yes');
-    });
-  });
 }
 
 export async function pushWorkspace(workspaceRoot, opts = {}) {

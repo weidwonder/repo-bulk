@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { parseFrontmatter, parseYaml, stringifyFrontmatter, stringifyYaml } from './yaml.mjs';
 
 export const RESERVED_TOP_NAMES = new Set([
@@ -393,8 +395,7 @@ export function findWorkspaceRoot(startDir = process.cwd()) {
   let cur = path.resolve(startDir);
   while (true) {
     const bulkConfig = path.join(cur, '.bulk', 'config.yaml');
-    const bulkScripts = path.join(cur, '.bulk', 'scripts', 'bulk.mjs');
-    if (fs.existsSync(bulkConfig) && fs.existsSync(bulkScripts)) {
+    if (fs.existsSync(bulkConfig)) {
       return cur;
     }
     // 不越过 .tmp 隔离边界向上误命中外层元仓库
@@ -441,4 +442,24 @@ export async function mapWithConcurrency(items, concurrency, fn) {
 
   await Promise.all(Array.from({ length: limit }, () => worker()));
   return results;
+}
+
+export function askYesNo(promptText) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(promptText, (ans) => {
+      rl.close();
+      const s = String(ans || '').trim().toLowerCase();
+      resolve(s === 'y' || s === 'yes');
+    });
+  });
+}
+
+export function isDirectRun(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(metaUrl));
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(metaUrl));
+  }
 }

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { formatPushResultsTable } from '../scripts/bulk.mjs';
-import { loadLocalState, loadSummary, saveSummary } from '../scripts/lib/store.mjs';
-import { pushWorkspace } from '../scripts/lib/sync.mjs';
+import { formatPushResultsTable } from '../cli/bulk.mjs';
+import { loadLocalState, loadSummary, saveSummary } from '../cli/lib/store.mjs';
+import { pushWorkspace } from '../cli/lib/sync.mjs';
 import {
   cleanupDir,
   commitToBare,
@@ -79,12 +79,15 @@ describe('双文件脱敏提取、双层隔离与按权限安全批量 pull / pu
       const noAcc1 = path.join(sandbox, 'remotes', 'forbidden-1.git');
       const noAcc2 = path.join(sandbox, 'remotes', 'forbidden-2.git');
 
-      assert.equal(runCli(wsDir, ['add', r1, '--group', 'core']).code, 0);
-      assert.equal(runCli(wsDir, ['add', r2, '--group', 'core']).code, 0);
-      assert.equal(runCli(wsDir, ['add', r3, '--group', 'edge']).code, 0);
-      assert.equal(runCli(wsDir, ['add', rLight, '--light']).code, 0);
-      assert.equal(runCli(wsDir, ['add', noAcc1]).code, 0);
-      assert.equal(runCli(wsDir, ['add', noAcc2]).code, 0);
+      assert.equal(runCli(wsDir, ['add', r1, '--group', 'core', '--real']).code, 0);
+      assert.equal(runCli(wsDir, ['add', r2, '--group', 'core', '--real']).code, 0);
+      assert.equal(runCli(wsDir, ['add', r3, '--group', 'edge', '--real']).code, 0);
+      // 不传 --light / --real：默认 --light（不克隆源码）
+      assert.equal(runCli(wsDir, ['add', rLight]).code, 0);
+      assert.equal(runCli(wsDir, ['add', noAcc1, '--real']).code, 0);
+      assert.equal(runCli(wsDir, ['add', noAcc2, '--real']).code, 0);
+      // 模拟新检出工作区尚未拉取 svc-1 源码，以验证 pull 的按权限克隆能力
+      fs.rmSync(path.join(wsDir, 'core', 'svc-1'), { recursive: true, force: true });
 
       // 模拟 CI 先前已向共享 summary.yaml 写入 forbidden-1 的脱敏摘要
       const preSum = loadSummary(wsDir);
@@ -167,7 +170,7 @@ describe('双文件脱敏提取、双层隔离与按权限安全批量 pull / pu
 
       const { wsDir } = createWorkspace(sandbox);
       for (const u of [rOk, rBad, rPr, rHook, rBehind]) {
-        assert.equal(runCli(wsDir, ['add', u]).code, 0);
+        assert.equal(runCli(wsDir, ['add', u, '--real']).code, 0);
       }
       assert.equal(runCli(wsDir, ['pull']).code, 0);
 
@@ -234,7 +237,7 @@ describe('双文件脱敏提取、双层隔离与按权限安全批量 pull / pu
     try {
       const r1 = createBareRepo(sandbox, 'svc-int', { 'CHANGELOG.md': makeChangelogMd() });
       const { wsDir } = createWorkspace(sandbox);
-      assert.equal(runCli(wsDir, ['add', r1]).code, 0);
+      assert.equal(runCli(wsDir, ['add', r1, '--real']).code, 0);
       assert.equal(runCli(wsDir, ['pull']).code, 0);
       writeValidProfile(wsDir, 'svc-int', '交互推送测试服务');
 

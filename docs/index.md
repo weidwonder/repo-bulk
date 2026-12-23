@@ -5,19 +5,22 @@
 ## 真相源与待办（`docs/` 根与实现真相源）
 
 - **[需求真相源](./REQUIREMENTS.md)** — `repo_bulk` 当前已实现的功能现状、安全边界与命令集。
-- **[架构真相源](./ARCHITECTURE.md)** — 设计优先的大系统架构文档与固定表头「预期项目间依赖表」。
+- **[架构真相源](./ARCHITECTURE.md)** — 设计优先的大系统架构文档、核心模块表与固定表头「预期项目间依赖表」。
 - **[能力登记表（实现真相源）](../engineering-context/capability-registry.md)** — 产品能力到权威实现模块、测试入口与废弃陷阱项的映射。
 - **[仓库地图卡（实现真相源）](../engineering-context/cards/repo_bulk.md)** — `repo_bulk` 业务域划分、域卡指针与跨域陷阱。
 - **[TODO](./TODO.md)** — 尚未实现的功能与待演进事项唯一出口。
 
 ## 现行设计与规范（`docs/spec/`）
 
-- **[repo_bulk 顶层架构 Overview](./spec/2026-12-22-repo-bulk-overview.md)** — `dw-system` 与 `repo_bulk` 跨仓协同边界、模块划分、通信契约与端到端不变量。
-- **[repo_bulk 核心引擎技术 Spec](./spec/2026-12-22-repo-bulk-core-eng-spec.md)** — 数据模型、11 条 CLI 子命令、纯程序化校验与门控引擎规格（FR-001..FR-022 / AC-001..AC-012）。
+- **[bulk 全局命令行与技能分发 Overview](./spec/2026-12-22-bulk-global-cli-overview.md)** — 全局 `~/.bulk/` 安装形态、全局注册表、默认轻量 `add`、宿主技能软链与 `dw-system` 联动顶层架构。
+- **[repo_bulk 全局命令行、注册表、技能与卸载技术 Spec](./spec/2026-12-22-repo-bulk-global-cli-eng-spec.md)** — `install.mjs`、`create`/`list`/`unregister`/`uninstall`、`add` 本机路径与 `--light`/`--real`、`skills/repo-bulk/` 与 `README.md` 规格（FR-001..FR-009 / AC-001..AC-007）。
+- **[repo_bulk 顶层架构 Overview](./spec/2026-12-22-repo-bulk-overview.md)** — `dw-system` 与 `repo_bulk` 跨仓协同边界、模块划分、通信契约与端到端不变量（全局 CLI 触发与分发修订见 [bulk 全局命令行 Overview](./spec/2026-12-22-bulk-global-cli-overview.md)）。
+- **[repo_bulk 核心引擎技术 Spec](./spec/2026-12-22-repo-bulk-core-eng-spec.md)** — 数据模型、纯程序化校验与门控引擎规格（FR-001..FR-022 / AC-001..AC-012；全局安装与 `add` 默认 `--light` 修订见 [全局命令行技术 Spec](./spec/2026-12-22-repo-bulk-global-cli-eng-spec.md)）。
 
 ## 报告（`docs/report/`）
 
 - **[repo_bulk 核心引擎 · 代码评审门报告](./report/2026-12-22-repo-bulk-core-review-report.md)** — 四轴两轮评审的发现与处置，全部 P0/P1 已清零。
+- **[repo_bulk 全局命令行、注册表与技能包 · 代码评审门报告](./report/2026-12-23-repo-bulk-global-cli-review-report.md)** — 五轴（含 S 轴 skill 原则）两轮评审的发现与处置，全部 P0/P1 已清零。
 
 ## 归档
 

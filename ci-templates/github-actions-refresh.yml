@@ -14,20 +14,31 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo_bulk
+      - name: Checkout workspace repo
         uses: actions/checkout@v4
+
+      - name: Checkout repo_bulk CLI
+        uses: actions/checkout@v4
+        with:
+          repository: <org>/repo_bulk
+          path: .tmp/repo_bulk-cli
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
+      - name: Install bulk CLI
+        run: |
+          node .tmp/repo_bulk-cli/install.mjs --no-bin-link
+          echo "$HOME/.bulk/bin" >> "$GITHUB_PATH"
+
       - name: Refresh sanitized summary and STATUS.md
         env:
           GIT_TERMINAL_PROMPT: '0'
         run: |
-          node .bulk/scripts/bulk.mjs refresh --source ci
-          node .bulk/scripts/bulk.mjs validate
+          bulk refresh --source ci
+          bulk validate
 
       - name: Commit refreshed metadata if changed
         run: |

@@ -4,7 +4,7 @@ sources:
   repo_bulk_src:
     type: codeup
     name: repo_bulk
-    endpoint: <your-codeup-repo-url>
+    endpoint: <your-codeup-workspace-url>
     branch: main
     triggerEvents:
       - push
@@ -32,8 +32,13 @@ stages:
             with:
               run: |
                 export GIT_TERMINAL_PROMPT=0
-                node .bulk/scripts/bulk.mjs refresh --source ci
-                node .bulk/scripts/bulk.mjs validate
+                if ! command -v bulk >/dev/null 2>&1 && [ ! -x "$HOME/.bulk/bin/bulk" ]; then
+                  git clone --depth=1 "<your-repo-bulk-cli-url>" .tmp/repo_bulk-cli
+                  node .tmp/repo_bulk-cli/install.mjs --no-bin-link
+                fi
+                export PATH="$HOME/.bulk/bin:$PATH"
+                bulk refresh --source ci
+                bulk validate
                 if [ -n "$(git status --porcelain -- .bulk/summary.yaml .bulk/STATUS.md)" ]; then
                   git config user.name "repo-bulk-bot"
                   git config user.email "repo-bulk-bot@example.com"

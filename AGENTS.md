@@ -8,50 +8,57 @@
 
 - **设计优先架构文档**：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)（含固定表头的「预期项目间依赖表」，可内嵌 Mermaid 图）陈述整体大系统架构、嵌套仓库组规划与预期依赖关系。
 - **嵌套仓库组与子项目目录**：顶层除保留项外，目录即逻辑仓库组，支持任意深度嵌套（如 `skills/common/<repo>`、`services/core/<repo>`）；子项目目录为真实源码仓或无权限/轻量空壳，子项目内挂载隐藏软链 `.bulk`（仅写入子仓 `.git/info/exclude`，绝不污染子仓 `.gitignore`）。
-- **集中管理元信息**：[`.bulk/`](./.bulk/) 保存配置（`config.yaml`）、登记表（`registry.yaml`）、子项目集中定位卡（`repos/<id>/profile.md`，单卡 ≤5,000 字符）、共享脱敏摘要（`summary.yaml` 与 `STATUS.md`，禁止手工编辑）及纯程序化 CLI（`.bulk/scripts/bulk.mjs`，零依赖 Node.js ≥20，零内置 AI，零追踪态 JSON）。
+- **集中管理元信息**：[`.bulk/`](./.bulk/) 保存配置（`config.yaml`）、登记表（`registry.yaml`）、子项目集中定位卡（`repos/<id>/profile.md`，单卡 ≤5,000 字符）与共享脱敏摘要（`summary.yaml` 与 `STATUS.md`，禁止手工编辑）。全局命令行源码位于 [`cli/`](./cli/)，安装/卸载器为 [`install.mjs`](./install.mjs)，随附 Agent 技能位于 [`skills/repo-bulk/`](./skills/repo-bulk/)（零依赖 Node.js ≥20，零内置 AI，零追踪态 JSON）。
 
 ## 给 Agent 的操作顺序
 
 1. **先读全局设计架构与分层导航索引**：
    - 读 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) 了解顶层架构与预期项目间依赖表；
-   - 运行 `node .bulk/scripts/bulk.mjs nav` 获取极简全局总索引（按嵌套组展示一句话定位、当前版本、扇入/扇出、漂移/异常标记及上次刷新时间与来源）。
+   - 运行 `bulk nav` 获取极简全局总索引（按嵌套组展示一句话定位、当前版本、扇入/扇出、漂移/异常标记及上次刷新时间与来源）。
 2. **按需下钻 1～2 跳明细与集中定位卡**：
-   - 运行 `node .bulk/scripts/bulk.mjs nav <实体ID|组路径|特性关键词>` 获取完整定位卡（≤5K）、1～2 跳上下游依赖与最近变更摘要，不一次性全量读取所有子仓源码。
+   - 运行 `bulk nav <实体ID|组路径|特性关键词>` 获取完整定位卡（≤5K）、1～2 跳上下游依赖与最近变更摘要，不一次性全量读取所有子仓源码。
 3. **跨仓校验与影响面反查**：
-   - 架构与规范校验：`node .bulk/scripts/bulk.mjs validate [--group <组>] [--strict]`
-   - 上游 Spec 兼容取舍反查全部下游：`node .bulk/scripts/bulk.mjs validate --upstream-impact <上游实体ID>`
-   - 下游升级 5 步程序化侦测：`node .bulk/scripts/bulk.mjs validate --check-upgrade <下游实体ID> --upstream <上游实体ID> [--target <版本|未发布>]`
-   - 禁止手工编辑 `.bulk/summary.yaml`、`.bulk/STATUS.md` 及 `.bulk/.local/state.yaml`；它们由 `refresh` / `pull` 自动派生。
+   - 架构与规范校验：`bulk validate [--group <组>] [--strict]`
+   - 上游 Spec 兼容取舍反查全部下游：`bulk validate --upstream-impact <上游实体ID>`
+   - 下游升级 5 步程序化侦测：`bulk validate --check-upgrade <下游实体ID> --upstream <上游实体ID> [--target <版本|未发布>]`
+   - 禁止手工编辑 `.bulk/summary.yaml`、`.bulk/STATUS.md` 及 `.bulk/.local/state.yaml`；它们由 `bulk refresh` / `bulk pull` 自动派生。
 
-## 常用命令（零依赖，需 Node.js ≥20）
+## 常用命令（全局 `bulk` CLI，零依赖 Node.js ≥20）
 
 ```bash
-# 逻辑仓库组管理（支持任意深度嵌套）
-node .bulk/scripts/bulk.mjs group create <组路径>
-node .bulk/scripts/bulk.mjs group list
-node .bulk/scripts/bulk.mjs group move <实体ID> <目标组路径|/>
+# 全局安装与项目集注册表管理（任意目录可用；跨目录通过 -w <全局名|路径> 指定工作区）
+node ./install.mjs [--dry-run] [--no-bin-link]
+bulk create [./]<项目集目录> [--name <全局名>]
+bulk list
+bulk unregister <全局名>
+bulk uninstall [--yes] [--dry-run]
 
-# 精准纳管与生命周期（绝不做全盘目录扫描）
-node .bulk/scripts/bulk.mjs add <git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light] [--transitional] [--no-cascade] [--source <local|ci>] [--timeout <秒>]
-node .bulk/scripts/bulk.mjs remove <实体ID>
-node .bulk/scripts/bulk.mjs archive <实体ID>
-node .bulk/scripts/bulk.mjs unarchive <实体ID>
+# 逻辑仓库组管理（支持任意深度嵌套）
+bulk group create <组路径>
+bulk group list
+bulk group move <实体ID> <目标组路径|/>
+
+# 精准纳管与生命周期（默认 --light 仅拉元信息，加 --real 立即克隆实体仓；绝不做全盘目录扫描）
+bulk add <本机路径|git-url> [--group <组>] [--branch <分支>] [--id <ID>] [--light | --real] [--transitional] [--no-cascade] [--source <local|ci>] [--timeout <秒>]
+bulk remove <实体ID>
+bulk archive <实体ID>
+bulk unarchive <实体ID>
 
 # 按权限安全批量同步与刷新
-node .bulk/scripts/bulk.mjs pull [--group <组>] [--entity <ID>] [--materialize] [--timeout <秒>] [--source <local|ci>]
-node .bulk/scripts/bulk.mjs push [--group <组>] [--entity <ID>] [--yes] [--force-invalid] [--timeout <秒>]
-node .bulk/scripts/bulk.mjs refresh [--group <组>] [--source <local|ci>] [--quiet] [--timeout <秒>]
+bulk pull [--group <组>] [--entity <ID>] [--materialize] [--timeout <秒>] [--source <local|ci>]
+bulk push [--group <组>] [--entity <ID>] [--yes] [--force-invalid] [--timeout <秒>]
+bulk refresh [--group <组>] [--source <local|ci>] [--quiet] [--timeout <秒>]
 
-# 纯程序化校验、门控、触发器与草稿导出（子仓 CI 可传 --workspace <路径>）
-node .bulk/scripts/bulk.mjs validate [--group <组>] [--entity <ID>] [--strict]
-node .bulk/scripts/bulk.mjs validate --check-merge <目录|实体ID> [--base <ref>]
-node .bulk/scripts/bulk.mjs validate --check-release <目录|实体ID>
-node .bulk/scripts/bulk.mjs validate --check-upgrade <下游目录|实体ID> --upstream <上游实体ID> [--target <版本|未发布>]
-node .bulk/scripts/bulk.mjs validate --upstream-impact <上游实体ID>
-node .bulk/scripts/bulk.mjs export-deps-draft [--group <组>]
+# 纯程序化校验、门控、触发器与草稿导出（任意目录或子仓 CI 可传 -w/--workspace <全局名|路径>）
+bulk validate [--group <组>] [--entity <ID>] [--strict]
+bulk validate --check-merge <目录|实体ID> [--base <ref>]
+bulk validate --check-release <目录|实体ID>
+bulk validate --check-upgrade <下游目录|实体ID> --upstream <上游实体ID> [--target <版本|未发布>]
+bulk validate --upstream-impact <上游实体ID>
+bulk export-deps-draft [--group <组>]
 
 # Agent 分层导航
-node .bulk/scripts/bulk.mjs nav [实体ID|组路径|特性关键词] [--group <组>]
+bulk nav [实体ID|组路径|特性关键词] [--group <组>]
 ```
 
 ## 集群多 Agent 分级协作原则

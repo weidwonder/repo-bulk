@@ -37,7 +37,7 @@ describe('纯程序化校验器、架构漂移与上下游门控', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
 
       const { wsDir } = createWorkspace(sandbox, { allowlist: [path.join(sandbox, 'remotes')] });
-      assert.equal(runCli(wsDir, ['add', bareA]).code, 0);
+      assert.equal(runCli(wsDir, ['add', bareA, '--real']).code, 0);
       assert.equal(runCli(wsDir, ['pull']).code, 0);
       writeValidProfile(wsDir, 'svc-c', '上游服务 C');
       writeValidProfile(wsDir, 'svc-a', '下游服务 A', 'Z'.repeat(5050));
@@ -92,7 +92,7 @@ describe('纯程序化校验器、架构漂移与上下游门控', () => {
           gitUrl: 'https://user:pass@github.com/org/cred.git',
         }),
       });
-      assert.equal(runCli(wsDir, ['add', bareTrans, '--transitional', '--no-cascade']).code, 0);
+      assert.equal(runCli(wsDir, ['add', bareTrans, '--transitional', '--no-cascade', '--real']).code, 0);
       assert.equal(runCli(wsDir, ['pull', '--entity', 'legacy-repo']).code, 0);
       const vTrans = runCli(wsDir, ['validate', '--entity', 'legacy-repo']);
       assert.equal(vTrans.code, 1);
@@ -312,7 +312,7 @@ describe('纯程序化校验器、架构漂移与上下游门控', () => {
 
       const { wsDir } = createWorkspace(sandbox, { allowlist: [path.join(sandbox, 'remotes')] });
       assert.equal(runCli(wsDir, ['add', bareUp, '--light']).code, 0);
-      assert.equal(runCli(wsDir, ['add', bareDown]).code, 0);
+      assert.equal(runCli(wsDir, ['add', bareDown, '--real']).code, 0);
       assert.equal(runCli(wsDir, ['pull', '--entity', 'down-app']).code, 0);
 
       // 非法 --target 拒绝退出 1
