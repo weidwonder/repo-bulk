@@ -8,6 +8,7 @@ import {
   installGlobalBulk,
   uninstallGlobalBulk,
 } from './cli/lib/global.mjs';
+import { isDirectRun } from './cli/lib/store.mjs';
 
 const HELP = `repo_bulk 全局安装/卸载器（零依赖 Node.js ≥20）
 
@@ -32,9 +33,21 @@ function parseInstallerArgs(argv) {
     else if (arg === '--no-bin-link') flags.noBinLink = true;
     else if (arg === '--uninstall') flags.uninstall = true;
     else if (arg === '--yes' || arg === '-y') flags.yes = true;
-    else if (arg === '--home' && i + 1 < argv.length) flags.home = argv[++i];
-    else if (arg.startsWith('--home=')) flags.home = arg.slice('--home='.length);
-    else {
+    else if (arg === '--home') {
+      const next = argv[i + 1];
+      if (!next || !next.trim() || next.startsWith('-')) {
+        console.error('错误：--home 必须指定有效的非空目录路径（不得缺失或以 "-" 开头）');
+        process.exit(1);
+      }
+      flags.home = argv[++i];
+    } else if (arg.startsWith('--home=')) {
+      const val = arg.slice('--home='.length);
+      if (!val.trim() || val.startsWith('-')) {
+        console.error('错误：--home 必须指定有效的非空目录路径（不得为空或以 "-" 开头）');
+        process.exit(1);
+      }
+      flags.home = val;
+    } else {
       console.error(`错误：未知参数 ${arg}\n`);
       console.error(HELP);
       process.exit(1);
@@ -65,6 +78,10 @@ async function main() {
       console.error(`错误：${res.error}`);
       process.exit(1);
     }
+    if (res.cancelled) {
+      console.log(res.notice);
+      return;
+    }
     console.log(formatUninstallReport(res));
     return;
   }
@@ -83,16 +100,7 @@ async function main() {
   console.log(formatInstallReport(res));
 }
 
-function isDirectRun() {
-  if (!process.argv[1]) return false;
-  try {
-    return fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-  }
-}
-
-if (isDirectRun()) {
+if (isDirectRun(import.meta.url)) {
   main().catch((err) => {
     console.error(`安装器异常：${err?.stack || err}`);
     process.exit(1);

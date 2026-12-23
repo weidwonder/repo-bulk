@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-22'
+last_confirmed: '2026-12-23'
 authority_refs:
   - 'dw-system 与 repo_bulk 跨仓协同边界：dw-system 负责单项目默认入库、依赖声明与变更日志契约及 Spec 门触发入口；repo_bulk 负责大系统设计优先架构文档、集中定位卡、嵌套仓库组、纯程序化校验门控与按权限安全同步'
   - '子项目极简双文件提取契约：engineering-context/dependencies/*.md（仅顶层文件）与仓库根 CHANGELOG.md'
@@ -33,7 +33,7 @@ authority_refs:
 | 嵌套仓库组（Group） | `repo_bulk` 中用于逻辑归组的任意深度目录（如 `skills/common/`），目录即逻辑组 |
 | 集中定位卡 | 存储在 `repo_bulk/.bulk/repos/<id>/profile.md` 的项目集视角角色描述，强校验 ≤5,000 字符且含「一句话定位」 |
 | 双文件提取面 | `repo_bulk` 仅从子项目目标分支提取的两类文件：`engineering-context/dependencies/*.md`（仅顶层）与仓库根 `CHANGELOG.md` |
-| 轻量元信息模式 | 登记时带 `--light` 的实体：仅维护元信息与结构化摘要，日常 `pull` 不拉取源码 |
+| 轻量元信息模式 | `add` 默认启用 `--light` 的实体（显式 `--real` 才拉取源码）：仅维护元信息与结构化摘要，日常 `pull` 不拉取源码（全局 CLI 修订见 `./2026-12-22-bulk-global-cli-overview.md`） |
 | 架构漂移 | 子项目实际作用域内依赖边与 `repo_bulk/docs/ARCHITECTURE.md`「预期项目间依赖表」的差异（未声明依赖或缺失依赖） |
 | 集群总控模式（L3） | `repo_bulk` 顶层由总控 Agent 统筹，落到子项目任务时以子项目目录为根直接 Launch 独立宿主 Agent 的协作原则 |
 
@@ -45,7 +45,7 @@ authority_refs:
 
 - **目标**：
   1. `dw-system` 取消默认忽略 `/docs/` 与 `/engineering-context/`，扩展 `engineering-context/dependencies/*.md` 可选跨仓字段、补充 `0.x` SemVer 升位口径，并在 `确认门.md` 增加可选 `repo_bulk` 跨仓下游反查触发入口（无 `repo_bulk` 时优雅降级）。
-  2. `repo_bulk` 复刻 `dw-system` 文档体系（含设计优先 `docs/ARCHITECTURE.md` 固定预期依赖表），重构 `.bulk/scripts/bulk.mjs` 为零依赖纯程序化工具，完整落地 `group` / `add` / `remove` / `archive` / `unarchive` / `pull` / `push` / `refresh` / `validate` / `nav` / `export-deps-draft` 及三平台 CI 模板，并在 `AGENTS.md` 固化 L1/L2/L3 集群多 Agent 协作原则。
+  2. `repo_bulk` 复刻 `dw-system` 文档体系（含设计优先 `docs/ARCHITECTURE.md` 固定预期依赖表），重构 `cli/bulk.mjs`（经 `install.mjs` 全局安装为 `bulk`）为零依赖纯程序化工具，完整落地 `group` / `add` / `remove` / `archive` / `unarchive` / `pull` / `push` / `refresh` / `validate` / `nav` / `export-deps-draft` 及 `ci-templates/` 三平台 CI 模板，并在 `AGENTS.md` 固化 L1/L2/L3 集群多 Agent 协作原则。
 - **非目标**（与目标逐条对称）：
   1. 不改动 `dw-system` 的 `ctx` 单目录模型、`lint-cards` 基线规则、依赖仓事实卡子目录路径、`direct` 模式禁 AI 定版本号规则，不破坏任何未接入 `repo_bulk` 的独立单仓。
   2. 不在 `repo_bulk` 内嵌任何 AI/LLM 调用、不生成网页架构图、不造外部 Agent 启动器、不把定位卡写入子项目、不做全盘 `scan`、不接三平台 OpenAPI 查分支保护。
@@ -68,7 +68,7 @@ flowchart TD
     subgraph RB["repo_bulk (消费方 · 后合并)"]
         R1["设计真相源层: docs/ARCHITECTURE.md (预期依赖表) + AGENTS.md (L1/L2/L3 原则)"]
         R2["集中元数据层: .bulk/config.yaml + registry.yaml + repos/<id>/profile.md (≤5K)"]
-        R3["纯程序化引擎 (.bulk/scripts/bulk.mjs, 零依赖 Node ≥20):<br/>group / add / remove / pull / push / refresh / validate / nav / export-deps-draft"]
+        R3["纯程序化引擎 (cli/bulk.mjs · 全局 bulk 命令, 零依赖 Node ≥20):<br/>group / add / remove / pull / push / refresh / validate / nav / export-deps-draft"]
         R4["双层隔离状态: 共享脱敏 .bulk/summary.yaml & STATUS.md vs 本机 .bulk/.local/state.yaml"]
         R5["CI 模板层: GitHub Actions / GitLab CI / Codeup Flow"]
     end
@@ -92,7 +92,7 @@ flowchart TD
 | 仓库/模块 | 改造分类 | 改动范围（只圈范围，不展开实现） | owner |
 |---|---|---|---|
 | `dw-system` | 🔧 修改 | `install.mjs` 默认 `docs-in-git=yes`；`dw-code-facts` §10.1/§10.2 + `dependency.md` + `commands.js` stub；`dw-workflow/references/确认门.md`；文档/卡片/CHANGELOG/测试 | weidwonder |
-| `repo_bulk` | 🔧 重构 + 🆕 新增 | 复刻 `dw-system` `docs/` 与 `engineering-context/`；`AGENTS.md`（workflow 块 + L1/L2/L3 原则）；重构 `.bulk/scripts/` 实现全量 PRD 命令与校验引擎；删除旧 `relations/` 与旧命令；新增 `.bulk/ci-templates/` 与全量测试套件 | weidwonder |
+| `repo_bulk` | 🔧 重构 + 🆕 新增 | 复刻 `dw-system` `docs/` 与 `engineering-context/`；`AGENTS.md`（workflow 块 + L1/L2/L3 原则）；重构 `cli/` 实现全量 PRD 命令与校验引擎；删除旧 `relations/` 与旧命令；新增 `ci-templates/` 与 `test/` 全量测试套件 | weidwonder |
 
 > **不变的服务边界**：`dw-system` 的 `ctx` 解析与 `lint-cards` 基线模型、依赖仓事实卡路径、Triage/worktree/review-gate 核心机制、`direct` 模式禁 AI 定版本号均保持不变；未接入 `repo_bulk` 的独立单仓行为零破坏。
 
@@ -101,9 +101,9 @@ flowchart TD
 | 模块 | Owns（权威于） | 不 Owns（别误以为它管） | 上游入口 | 下游输出 |
 |---|---|---|---|---|
 | `dw-system` 安装器与契约层 | 单仓 `docs/` 与 `engineering-context/` 默认入库、依赖声明与 CHANGELOG 规范文本、Spec 兼容确认门入口 | 跨仓注册表、多仓同步与架构漂移校验 | 安装 CLI / skill 唤起 | 单仓 `.gitignore`、标准依赖声明与变更日志契约 |
-| `repo_bulk` 工作区与分组管理 | `.bulk/registry.yaml`、嵌套仓库组目录布局、精准 `add`/`remove`/`archive`、集中定位卡 `.bulk/repos/<id>/profile.md` | 子项目内部源码、分支历史、开发期 worktree | `bulk.mjs group/add/remove/archive/unarchive` | 工作区目录结构、`.bulk` 软链、登记表与定位卡 |
-| `repo_bulk` 提取与同步引擎 | 极简双文件提取、按权限局部 `pull`、含校验预检的批量 `push`、本机/CI `refresh` 与双层状态隔离 | 托管平台 OpenAPI 分支保护查询、子项目发版权 | `bulk.mjs pull/push/refresh`、CI 定时任务 | 同步分类表、`.bulk/summary.yaml`、`.bulk/STATUS.md`、`.bulk/.local/state.yaml` |
-| `repo_bulk` 校验门控与导航引擎 | 全量确定性校验、设计 vs 现实漂移比对、上下游门控与 5 步升级侦测、分层 `nav` 查询、`export-deps-draft` | 自然语言语义评审、AI 生成摘要、启动外部 Agent | `bulk.mjs validate/nav/export-deps-draft`、单仓门控/CI | 确定性退出码（0/1）、结构化告警/阻断明细、分层导航文本 |
+| `repo_bulk` 工作区与分组管理 | `.bulk/registry.yaml`、嵌套仓库组目录布局、精准 `add`/`remove`/`archive`、集中定位卡 `.bulk/repos/<id>/profile.md` | 子项目内部源码、分支历史、开发期 worktree | `bulk group/add/remove/archive/unarchive` | 工作区目录结构、`.bulk` 软链、登记表与定位卡 |
+| `repo_bulk` 提取与同步引擎 | 极简双文件提取、按权限局部 `pull`、含校验预检的批量 `push`、本机/CI `refresh` 与双层状态隔离 | 托管平台 OpenAPI 分支保护查询、子项目发版权 | `bulk pull/push/refresh`、CI 定时任务 | 同步分类表、`.bulk/summary.yaml`、`.bulk/STATUS.md`、`.bulk/.local/state.yaml` |
+| `repo_bulk` 校验门控与导航引擎 | 全量确定性校验、设计 vs 现实漂移比对、上下游门控与 5 步升级侦测、分层 `nav` 查询、`export-deps-draft` | 自然语言语义评审、AI 生成摘要、启动外部 Agent | `bulk validate/nav/export-deps-draft`、单仓门控/CI | 确定性退出码（0/1）、结构化告警/阻断明细、分层导航文本 |
 
 ## 8. 已定决策（locked-in）
 
@@ -112,7 +112,7 @@ flowchart TD
 | D1 设计优先 Markdown 架构 | 用 `repo_bulk/docs/ARCHITECTURE.md`（固定预期依赖表）替代生成式网页架构图 | `repo_bulk` 文档与 `validate`/`export-deps-draft` |
 | D2 集中定位卡归属 | 定位描述集中存在 `.bulk/repos/<id>/profile.md`（≤5K 字符含一句话定位），不写进子项目仓内 | `repo_bulk` `add`/`validate`/`nav` |
 | D3 保留依赖路径 + 改安装器默认入库 | 依赖声明继续留在 `engineering-context/dependencies/*.md`（仅提取顶层），`dw-system/install.mjs` 默认 `docs-in-git=yes` | `dw-system/install.mjs`、`dw-code-facts`、`repo_bulk` 提取器 |
-| D4 纯程序化零 AI 零启动器 | `repo_bulk` 零内置 AI、不造启动器运行时，仅在 `AGENTS.md` 陈述 L1/L2/L3 与跨仓合并闸原则 | `repo_bulk/AGENTS.md`、`.bulk/scripts/` |
+| D4 纯程序化零 AI 零启动器 | `repo_bulk` 零内置 AI、不造启动器运行时，仅在 `AGENTS.md` 陈述 L1/L2/L3 与跨仓合并闸原则 | `repo_bulk/AGENTS.md`、`cli/` |
 | D5 共享摘要统一脱敏 + 本机权限态分离 | `.bulk/summary.yaml` 统一不存源码与内部调用点路径，本机 `no_access` 仅记 `.bulk/.local/state.yaml` 绝不覆写共享摘要 | `repo_bulk` `pull`/`refresh`/`validate`/`nav` |
 | D6 合并顺序 | 先验证并合入提供方 `dw-system`，再验证并合入消费方 `repo_bulk` | 两个仓库完成门 |
 
@@ -129,10 +129,10 @@ flowchart TD
    - 顶部 `## 未发布`，其下固定五类小节 `### 不兼容` / `### 新增` / `### 变更` / `### 修复` / `### 内部`。
    - 新发版节 `## <major>.<minor>.<patch> — YYYY-MM-DD`；`### 不兼容` 条目以对外接口/特性名开头并含 `旧：`、`新：`、`迁移：`。
    - `0.x` 含 `不兼容` 至少升次版本；`1.x+` 含 `不兼容` 必须升主版本。
-3. **跨仓 CLI 触发契约**：
-   - 上游 Spec 兼容门触发：`node <repo_bulk>/.bulk/scripts/bulk.mjs validate --upstream-impact <entity>`
-   - 下游升级 5 步检查：`node <repo_bulk>/.bulk/scripts/bulk.mjs validate --check-upgrade <downstream> --upstream <upstream> [--target <ver|未发布>]`
-   - 上游合入前/发版门控：`node <repo_bulk>/.bulk/scripts/bulk.mjs validate --check-merge <dir|entity>` / `--check-release <dir|entity>`
+3. **跨仓 CLI 触发契约**（全局 `bulk` 寻址与兜底详见 `./2026-12-22-bulk-global-cli-overview.md` §9）：
+   - 上游 Spec 兼容门触发：`bulk validate --upstream-impact <entity>`（无 PATH 兜底 `~/.bulk/bin/bulk`）
+   - 下游升级 5 步检查：`bulk validate --check-upgrade <downstream> --upstream <upstream> [--target <ver|未发布>]`
+   - 上游合入前/发版门控：`bulk validate --check-merge <dir|entity>` / `--check-release <dir|entity>`
 
 ## 10. 时序图
 
@@ -213,4 +213,4 @@ sequenceDiagram
 - `dw-system/dw-system/skills/dw-code-facts/references/代码事实纪律.md:127-174`
 - `dw-system/dw-system/skills/dw-workflow/references/确认门.md:5-25`
 - `dw-system/test/change-awareness.test.mjs:1-205`
-- `repo_bulk/.bulk/scripts/lib/yaml.mjs:1-442`, `repo_bulk/.bulk/scripts/lib/git.mjs:1-186`
+- `repo_bulk/cli/lib/yaml.mjs`, `repo_bulk/cli/lib/git.mjs`

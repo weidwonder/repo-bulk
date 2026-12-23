@@ -143,12 +143,14 @@ export function commitToBare(sandboxDir, bareDir, branch, files, message = 'upda
 }
 
 export function runCli(wsDir, args, { cwd = wsDir, extraEnv = {} } = {}) {
+  const defaultBulkHome = path.join(wsDir || TMP_ROOT, '.tmp', 'isolated-bulk-home');
   const res = spawnSync(process.execPath, [BULK_CLI_ENTRY, ...args], {
     cwd,
     encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      BULK_HOME: defaultBulkHome,
       GIT_TERMINAL_PROMPT: '0',
       GIT_ASKPASS: '',
       ...extraEnv,

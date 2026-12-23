@@ -1,10 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { runGit } from './git.mjs';
-import { findWorkspaceRoot, loadRegistry } from './store.mjs';
+import { askYesNo, findWorkspaceRoot, loadRegistry } from './store.mjs';
 import { parseYaml, stringifyYaml } from './yaml.mjs';
 
 export const BULK_VERSION = '1.0.0';
@@ -264,7 +263,7 @@ export async function createWorkspaceProject(targetArg, opts = {}) {
   }
 
   const targetDir = path.resolve(cwd, String(targetArg).trim());
-  const rawName = opts.name ? String(opts.name).trim() : path.basename(targetDir);
+  const rawName = opts.name !== undefined ? String(opts.name).trim() : path.basename(targetDir);
   const nameCheck = validateWorkspaceName(rawName);
   if (!nameCheck.ok) {
     return { ok: false, error: nameCheck.error };
@@ -295,6 +294,9 @@ export async function createWorkspaceProject(targetArg, opts = {}) {
     }
     if (fs.existsSync(path.join(targetDir, '.bulk', 'config.yaml'))) {
       return { ok: false, error: `目标目录已是 repo_bulk 项目集（已存在 .bulk/config.yaml）：${targetDir}` };
+    }
+    if (fs.readdirSync(targetDir).length > 0) {
+      return { ok: false, error: `目标目录非空，拒绝覆盖已有文件：${targetDir}` };
     }
   }
 
@@ -521,10 +523,11 @@ entities: {}
     hookFile,
     `#!/bin/sh
 # repo_bulk post-merge hook: git pull 后自动刷新空壳目录、.bulk 软链与脱敏摘要
+BULK_BIN="\${BULK_HOME:-$HOME/.bulk}/bin/bulk"
 if command -v bulk >/dev/null 2>&1; then
   bulk refresh --quiet || true
-elif [ -x "$HOME/.bulk/bin/bulk" ]; then
-  "$HOME/.bulk/bin/bulk" refresh --quiet || true
+elif [ -x "$BULK_BIN" ]; then
+  "$BULK_BIN" refresh --quiet || true
 fi
 `,
     { encoding: 'utf8', mode: 0o755 },
@@ -694,7 +697,7 @@ function isDirWritable(dir) {
   }
 }
 
-function findSafePathBinCandidate(userHome, binDir, pathEnv, explicitCandidates) {
+function findSafePathBinCandidate(userHome, binDir, pathEnv) {
   const rawEntries = String(pathEnv || '')
     .split(path.delimiter)
     .map((s) => s.trim())
@@ -706,21 +709,19 @@ function findSafePathBinCandidate(userHome, binDir, pathEnv, explicitCandidates)
     return { alreadyInPath: true, dir: resolvedBinDir, conflicts: [] };
   }
 
-  const preferred = explicitCandidates
-    ? explicitCandidates.map((d) => path.resolve(d))
-    : [
-        path.join(userHome, '.local', 'bin'),
-        path.join(userHome, 'bin'),
-        '/opt/homebrew/bin',
-        '/usr/local/bin',
-      ];
+  const preferred = [
+    path.join(userHome, '.local', 'bin'),
+    path.join(userHome, 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
 
   const pathSet = new Set(rawEntries);
   const conflicts = [];
   const binPosix = path.join(binDir, 'bulk');
 
   for (const cand of preferred) {
-    if (!explicitCandidates && !pathSet.has(cand)) continue;
+    if (!pathSet.has(cand)) continue;
     if (!isDirWritable(cand)) continue;
     const slot = inspectLinkSlot(path.join(cand, 'bulk'), binPosix);
     if (slot.state === 'create' || slot.state === 'already_linked') {
@@ -734,24 +735,32 @@ function findSafePathBinCandidate(userHome, binDir, pathEnv, explicitCandidates)
 
 function renderPosixBinWrapper() {
   return `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
-const realSelf = fs.realpathSync(fileURLToPath(import.meta.url));
-const entry = path.resolve(path.dirname(realSelf), '..', 'app', 'cli', 'bulk.mjs');
-const mod = await import(pathToFileURL(entry).href);
-if (typeof mod.runCliMain === 'function') {
-  mod.runCliMain().catch((err) => {
-    console.error(\`执行异常：\${err?.stack || err}\`);
+const realSelf = fs.realpathSync(__filename);
+const installRoot = path.resolve(path.dirname(realSelf), '..');
+if (!process.env.BULK_HOME) {
+  process.env.BULK_HOME = installRoot;
+}
+const entry = path.join(installRoot, 'app', 'cli', 'bulk.mjs');
+import(pathToFileURL(entry).href)
+  .then((mod) => {
+    if (typeof mod.runCliMain === 'function') {
+      return mod.runCliMain();
+    }
+  })
+  .catch((err) => {
+    console.error(\`执行异常：\${err && err.stack ? err.stack : err}\`);
     process.exit(1);
   });
-}
 `;
 }
 
 function renderWinCmdWrapper() {
-  return '@echo off\r\nnode "%~dp0..\\app\\cli\\bulk.mjs" %*\r\n';
+  return '@echo off\r\nsetlocal\r\nif "%BULK_HOME%"=="" (\r\n  for %%I in ("%~dp0..") do set "BULK_HOME=%%~fI"\r\n)\r\nnode "%~dp0..\\app\\cli\\bulk.mjs" %*\r\n';
 }
 
 /**
@@ -816,7 +825,6 @@ export function installGlobalBulk(opts = {}) {
       userHome,
       binDir,
       opts.pathEnv !== undefined ? opts.pathEnv : process.env.PATH,
-      opts.candidateBinDirs,
     );
     for (const c of cand.conflicts || []) {
       warnings.push(`[告警][PATH] ${c.link} 已存在非本工具可执行文件或外部软链，已跳过不覆盖`);
@@ -915,15 +923,19 @@ export function installGlobalBulk(opts = {}) {
   };
 }
 
-function askYesNo(promptText) {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    rl.question(promptText, (ans) => {
-      rl.close();
-      const s = String(ans || '').trim().toLowerCase();
-      resolve(s === 'y' || s === 'yes');
-    });
-  });
+function removeManagedSymlink(linkPath, bulkHome) {
+  const recheck = isSymlinkInsideDir(linkPath, bulkHome);
+  if (!recheck.exists || !recheck.inside) return false;
+  try {
+    fs.unlinkSync(linkPath);
+    return true;
+  } catch (err) {
+    if (process.platform === 'win32' && (err?.code === 'EPERM' || err?.code === 'EISDIR')) {
+      fs.rmdirSync(linkPath);
+      return true;
+    }
+    throw err;
+  }
 }
 
 /**
@@ -938,6 +950,33 @@ export async function uninstallGlobalBulk(opts = {}) {
   const manifest = loadInstallManifest(bulkHome);
   const globalReg = loadGlobalWorkspaces(bulkHome);
   const preservedWorkspaces = globalReg.workspaces.map((w) => ({ name: w.name, path: w.path }));
+
+  // 破坏性路径护栏：拒绝删除根目录、用户主目录，或与已注册项目集重合/为其祖先的目录
+  const resolvedBulkHome = path.resolve(bulkHome);
+  const realBulkHome = safeRealpath(resolvedBulkHome);
+  const resolvedUserHome = path.resolve(userHome);
+  const realUserHome = safeRealpath(resolvedUserHome);
+  if (resolvedBulkHome === path.parse(resolvedBulkHome).root || realBulkHome === path.parse(realBulkHome).root) {
+    return { ok: false, error: `安全拒绝：BULK_HOME 不得指向文件系统根目录（${resolvedBulkHome}）` };
+  }
+  if (resolvedBulkHome === resolvedUserHome || realBulkHome === realUserHome) {
+    return { ok: false, error: `安全拒绝：BULK_HOME 不得指向用户主目录（${resolvedBulkHome}）` };
+  }
+  for (const w of preservedWorkspaces) {
+    const wsPath = path.resolve(w.path);
+    const realWsPath = safeRealpath(wsPath);
+    if (
+      wsPath === resolvedBulkHome ||
+      wsPath.startsWith(`${resolvedBulkHome}${path.sep}`) ||
+      realWsPath === realBulkHome ||
+      realWsPath.startsWith(`${realBulkHome}${path.sep}`)
+    ) {
+      return {
+        ok: false,
+        error: `安全拒绝：BULK_HOME（${resolvedBulkHome}）与已注册项目集 "${w.name}"（${wsPath}）重合或是其祖先目录，拒绝删除`,
+      };
+    }
+  }
 
   const candidateLinks = new Set();
   if (manifest) {
@@ -1022,10 +1061,7 @@ export async function uninstallGlobalBulk(opts = {}) {
 
   const removedLinks = [];
   for (const item of linksToRemove) {
-    // 删除前再次核验，守住不误删红线
-    const recheck = isSymlinkInsideDir(item.link, bulkHome);
-    if (recheck.exists && recheck.inside) {
-      fs.unlinkSync(item.link);
+    if (removeManagedSymlink(item.link, bulkHome)) {
       removedLinks.push(item.link);
     }
   }

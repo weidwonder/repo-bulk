@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { parseFrontmatter, parseYaml, stringifyFrontmatter, stringifyYaml } from './yaml.mjs';
 
 export const RESERVED_TOP_NAMES = new Set([
@@ -440,4 +442,24 @@ export async function mapWithConcurrency(items, concurrency, fn) {
 
   await Promise.all(Array.from({ length: limit }, () => worker()));
   return results;
+}
+
+export function askYesNo(promptText) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(promptText, (ans) => {
+      rl.close();
+      const s = String(ans || '').trim().toLowerCase();
+      resolve(s === 'y' || s === 'yes');
+    });
+  });
+}
+
+export function isDirectRun(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(metaUrl));
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(metaUrl));
+  }
 }

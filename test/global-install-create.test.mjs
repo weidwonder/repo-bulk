@@ -3,7 +3,12 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { loadGlobalWorkspaces, loadInstallManifest } from '../cli/lib/global.mjs';
+import {
+  loadGlobalWorkspaces,
+  loadInstallManifest,
+  saveGlobalWorkspaces,
+  uninstallGlobalBulk,
+} from '../cli/lib/global.mjs';
 import { loadRegistry, loadSummary } from '../cli/lib/store.mjs';
 import {
   INSTALLER_ENTRY,
@@ -17,38 +22,36 @@ import {
   writeValidProfile,
 } from './helpers.mjs';
 
-function runInstalledBulk(bulkHome, args, { cwd, homeDir, extraEnv = {} }) {
+function runInstalledBulk(bulkHome, args, { cwd, homeDir, unsetBulkHomeEnv = false, extraEnv = {} }) {
   const binPath = process.platform === 'win32'
     ? path.join(bulkHome, 'bin', 'bulk.cmd')
     : path.join(bulkHome, 'bin', 'bulk');
+  const baseEnv = {
+    ...process.env,
+    HOME: homeDir,
+    USERPROFILE: homeDir,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ASKPASS: '',
+    ...extraEnv,
+  };
+  if (unsetBulkHomeEnv) {
+    delete baseEnv.BULK_HOME;
+  } else if (baseEnv.BULK_HOME === undefined) {
+    baseEnv.BULK_HOME = bulkHome;
+  }
   const res =
     process.platform === 'win32'
       ? spawnSync('cmd.exe', ['/c', binPath, ...args], {
           cwd,
           encoding: 'utf8',
           stdio: ['pipe', 'pipe', 'pipe'],
-          env: {
-            ...process.env,
-            HOME: homeDir,
-            USERPROFILE: homeDir,
-            BULK_HOME: bulkHome,
-            GIT_TERMINAL_PROMPT: '0',
-            GIT_ASKPASS: '',
-            ...extraEnv,
-          },
+          env: baseEnv,
         })
       : spawnSync(binPath, args, {
           cwd,
           encoding: 'utf8',
           stdio: ['pipe', 'pipe', 'pipe'],
-          env: {
-            ...process.env,
-            HOME: homeDir,
-            BULK_HOME: bulkHome,
-            GIT_TERMINAL_PROMPT: '0',
-            GIT_ASKPASS: '',
-            ...extraEnv,
-          },
+          env: baseEnv,
         });
   return {
     code: res.status ?? 1,
@@ -62,10 +65,14 @@ function runInstaller(args, { homeDir, bulkHome, pathEnv, cwd = WORKTREE_ROOT })
     ...process.env,
     HOME: homeDir,
     USERPROFILE: homeDir,
-    BULK_HOME: bulkHome,
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: '',
   };
+  if (bulkHome === null) {
+    delete env.BULK_HOME;
+  } else if (bulkHome !== undefined) {
+    env.BULK_HOME = bulkHome;
+  }
   if (pathEnv !== undefined) {
     env.PATH = pathEnv;
   }
@@ -155,18 +162,74 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
         'do-not-overwrite',
       );
 
-      // 4) PATH bin 同名非本工具可执行文件绝不覆盖
-      const fakeBinConflict = path.join(sandbox, 'conflict-bin');
-      fs.mkdirSync(fakeBinConflict, { recursive: true });
-      const foreignBulk = path.join(fakeBinConflict, 'bulk');
+      // 4) PATH bin 同名非本工具可执行文件绝不覆盖（真实放在 ~/.local/bin/bulk 命中探测分支并断言告警）
+      const fakeHomeConflict = path.join(sandbox, 'fake-home-conflict');
+      const fakeBulkConflict = path.join(fakeHomeConflict, '.bulk');
+      const fakeLocalBinConflict = path.join(fakeHomeConflict, '.local', 'bin');
+      fs.mkdirSync(fakeLocalBinConflict, { recursive: true });
+      const foreignBulk = path.join(fakeLocalBinConflict, 'bulk');
       fs.writeFileSync(foreignBulk, '#!/bin/sh\necho foreign\n', { mode: 0o755 });
       const instConflictBin = runInstaller([], {
-        homeDir: fakeHome,
-        bulkHome: fakeBulkHome,
-        pathEnv: fakeBinConflict,
+        homeDir: fakeHomeConflict,
+        bulkHome: fakeBulkConflict,
+        pathEnv: fakeLocalBinConflict,
       });
-      assert.equal(instConflictBin.code, 0);
+      assert.equal(instConflictBin.code, 0, instConflictBin.stderr);
+      if (process.platform !== 'win32') {
+        assert.match(instConflictBin.stderr, /\[告警\]\[PATH\]/);
+      }
       assert.equal(fs.readFileSync(foreignBulk, 'utf8'), '#!/bin/sh\necho foreign\n');
+
+      // 5) Node 20 兼容回归：使用 --no-experimental-detect-module 执行 bin/bulk 必须正常运行
+      if (process.platform !== 'win32') {
+        const node20Compat = spawnSync(
+          process.execPath,
+          ['--no-experimental-detect-module', path.join(fakeBulkHome, 'bin', 'bulk'), '--help'],
+          {
+            cwd: sandbox,
+            encoding: 'utf8',
+            env: { ...process.env, HOME: fakeHome, BULK_HOME: fakeBulkHome },
+          },
+        );
+        assert.equal(node20Compat.status, 0, node20Compat.stderr);
+        assert.match(node20Compat.stdout, /bulk —/);
+      }
+
+      // 6) 自定义 --home 安装后，即使未设置 BULK_HOME 环境变量，调用 <customHome>/bin/bulk 仍自动推导 BULK_HOME
+      const customHome = path.join(sandbox, 'custom-bulk-root');
+      const instCustom = runInstaller(['--home', customHome, '--no-bin-link'], {
+        homeDir: fakeHome,
+        bulkHome: null,
+      });
+      assert.equal(instCustom.code, 0, instCustom.stderr);
+      const wsCustom = path.join(sandbox, 'ws-custom');
+      const cCustom = runInstalledBulk(customHome, ['create', wsCustom], {
+        cwd: sandbox,
+        homeDir: fakeHome,
+        unsetBulkHomeEnv: true,
+      });
+      assert.equal(cCustom.code, 0, cCustom.stderr);
+      assert.ok(fs.existsSync(path.join(customHome, 'workspaces.yaml')));
+      const lCustom = runInstalledBulk(customHome, ['list'], {
+        cwd: sandbox,
+        homeDir: fakeHome,
+        unsetBulkHomeEnv: true,
+      });
+      assert.equal(lCustom.code, 0, lCustom.stderr);
+      assert.match(lCustom.stdout, /ws-custom/);
+      const uCustom = runInstalledBulk(customHome, ['uninstall', '--yes'], {
+        cwd: sandbox,
+        homeDir: fakeHome,
+        unsetBulkHomeEnv: true,
+      });
+      assert.equal(uCustom.code, 0, uCustom.stderr);
+      assert.equal(fs.existsSync(customHome), false);
+      assert.ok(fs.existsSync(path.join(wsCustom, '.bulk', 'config.yaml')));
+
+      // 7) 严格 --home 参数校验（空值 / 缺失 / 以 - 开头均拒绝退出 1）
+      assert.equal(runInstaller(['--home='], { homeDir: fakeHome, bulkHome: fakeBulkHome }).code, 1);
+      assert.equal(runInstaller(['--home'], { homeDir: fakeHome, bulkHome: fakeBulkHome }).code, 1);
+      assert.equal(runInstaller(['--home', '--dry-run'], { homeDir: fakeHome, bulkHome: fakeBulkHome }).code, 1);
     } finally {
       cleanupDir(sandbox);
     }
@@ -199,12 +262,34 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       // 关键不变量：新建工作区绝对不含 .bulk/scripts/
       assert.equal(fs.existsSync(path.join(ws1, '.bulk', 'scripts')), false);
 
-      // 2) 同名冲突硬失败且零落盘
+      // 2) 同名冲突硬失败且零落盘 + 非空目录拒绝 + 严格值参数校验
       const dupTarget = path.join(sandbox, 'other', 'my-ws');
       const cDup = runInstalledBulk(fakeBulkHome, ['create', dupTarget], { cwd: anywhereDir, homeDir: fakeHome });
       assert.equal(cDup.code, 1);
       assert.match(cDup.stderr, /全局项目集名称 "my-ws" 已存在/);
       assert.equal(fs.existsSync(dupTarget), false, '冲突创建必须零落盘，不能新建目标目录');
+
+      const nonEmptyDir = path.join(sandbox, 'non-empty-ws');
+      fs.mkdirSync(nonEmptyDir, { recursive: true });
+      fs.writeFileSync(path.join(nonEmptyDir, 'keep.txt'), 'important');
+      const cNonEmpty = runInstalledBulk(fakeBulkHome, ['create', nonEmptyDir], { cwd: anywhereDir, homeDir: fakeHome });
+      assert.equal(cNonEmpty.code, 1);
+      assert.match(cNonEmpty.stderr, /非空/);
+      assert.equal(fs.readFileSync(path.join(nonEmptyDir, 'keep.txt'), 'utf8'), 'important');
+
+      const emptyName = runInstalledBulk(fakeBulkHome, ['create', path.join(sandbox, 'ws-bad-name'), '--name='], {
+        cwd: anywhereDir,
+        homeDir: fakeHome,
+      });
+      assert.equal(emptyName.code, 1);
+      assert.equal(fs.existsSync(path.join(sandbox, 'ws-bad-name')), false);
+
+      const missingName = runInstalledBulk(fakeBulkHome, ['create', path.join(sandbox, 'ws-bad-name2'), '--name'], {
+        cwd: anywhereDir,
+        homeDir: fakeHome,
+      });
+      assert.equal(missingName.code, 1);
+      assert.equal(fs.existsSync(path.join(sandbox, 'ws-bad-name2')), false);
 
       // 3) 自定义 --name 建第二个工作区
       const ws2 = path.join(workBase, 'another-dir');
@@ -294,7 +379,7 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       assert.equal(mutErr.code, 1);
       assert.match(mutErr.stderr, /互斥/);
 
-      // 1b) 非 Git 普通目录报错
+      // 1b) 非 Git 普通目录、普通文件以及缺少值参数的 --group --real 均报错退出 1
       const plainDir = path.join(sandbox, 'plain-folder');
       fs.mkdirSync(plainDir, { recursive: true });
       const plainErr = runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'add', plainDir], {
@@ -303,6 +388,23 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       });
       assert.equal(plainErr.code, 1);
       assert.match(plainErr.stderr, /不是有效的 Git 仓库/);
+
+      const regularFile = path.join(sandbox, 'not-a-repo.md');
+      fs.writeFileSync(regularFile, '# plain file\n');
+      const fileErr = runInstalledBulk(fakeBulkHome, ['-w', 'my-suite', 'add', regularFile], {
+        cwd: anywhereDir,
+        homeDir: fakeHome,
+      });
+      assert.equal(fileErr.code, 1);
+      assert.match(fileErr.stderr, /不是目录或有效 Git 仓库/);
+
+      const missingGroupVal = runInstalledBulk(
+        fakeBulkHome,
+        ['-w', 'my-suite', 'add', localWithOrigin, '--group', '--real'],
+        { cwd: anywhereDir, homeDir: fakeHome },
+      );
+      assert.equal(missingGroupVal.code, 1);
+      assert.match(missingGroupVal.stderr, /--group 缺少有效值/);
 
       // 1c) 默认（无 --real）add 本机仓 => light: true，提取双文件但不克隆源码、不动原目录
       const addLightLocal = runInstalledBulk(
@@ -376,21 +478,22 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
     }
   });
 
-  it('bulk uninstall 与 install.mjs --uninstall：非交互预览、仅删指向 BULK_HOME 的软链、保留外部软链与所有用户项目集', () => {
+  it('bulk uninstall 与 install.mjs --uninstall：非交互预览、仅删指向 BULK_HOME 的软链、防前缀碰撞与危险路径护栏', async () => {
     const sandbox = createTestSandbox('global-uninstall');
     try {
       const fakeHome = path.join(sandbox, 'fake-home');
       const fakeBulkHome = path.join(fakeHome, '.bulk');
       const fakeLocalBin = path.join(fakeHome, '.local', 'bin');
-      const externalSkill = path.join(sandbox, 'external-repo-bulk-skill');
+      // 刻意构造与 fakeBulkHome 共享字符串前缀的兄弟目录 `<fakeBulkHome>2`，验证前缀碰撞不被误删
+      const prefixSiblingSkill = path.join(`${fakeBulkHome}2`, 'skills', 'repo-bulk');
       fs.mkdirSync(path.join(fakeHome, '.codex', 'skills', 'other-skill'), { recursive: true });
       fs.writeFileSync(path.join(fakeHome, '.codex', 'skills', 'other-skill', 'SKILL.md'), '# keep other skill\n');
       fs.mkdirSync(path.join(fakeHome, '.gemini'), { recursive: true });
       fs.mkdirSync(path.join(fakeHome, '.zcode', 'skills'), { recursive: true });
-      fs.mkdirSync(externalSkill, { recursive: true });
-      fs.writeFileSync(path.join(externalSkill, 'SKILL.md'), '# external skill\n');
+      fs.mkdirSync(prefixSiblingSkill, { recursive: true });
+      fs.writeFileSync(path.join(prefixSiblingSkill, 'SKILL.md'), '# prefix sibling skill\n');
       fs.symlinkSync(
-        externalSkill,
+        prefixSiblingSkill,
         path.join(fakeHome, '.zcode', 'skills', 'repo-bulk'),
         process.platform === 'win32' ? 'junction' : 'dir',
       );
@@ -416,7 +519,32 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
       assert.equal(dryFlag.code, 0);
       assert.ok(fs.existsSync(fakeBulkHome));
 
-      // 3) bulk uninstall --yes => 仅删指向 fakeBulkHome 的软链与 fakeBulkHome 本体
+      // 3) 破坏性路径护栏单测：拒绝删除文件系统根目录、用户主目录、以及包含已注册项目集的祖先目录
+      const rootGuard = await uninstallGlobalBulk({ home: path.parse(fakeHome).root, userHome: fakeHome, yes: true });
+      assert.equal(rootGuard.ok, false);
+      assert.match(rootGuard.error, /文件系统根目录/);
+
+      const homeGuard = await uninstallGlobalBulk({ home: fakeHome, userHome: fakeHome, yes: true });
+      assert.equal(homeGuard.ok, false);
+      assert.match(homeGuard.error, /用户主目录/);
+
+      const dangerousBulkHome = path.join(sandbox, 'unsafe-parent');
+      const nestedWs = path.join(dangerousBulkHome, 'nested-ws');
+      fs.mkdirSync(nestedWs, { recursive: true });
+      saveGlobalWorkspaces(dangerousBulkHome, {
+        version: 1,
+        workspaces: [{ name: 'nested-ws', path: nestedWs, created_at: '2026-12-23T00:00:00Z' }],
+      });
+      const ancestorGuard = await uninstallGlobalBulk({ home: dangerousBulkHome, userHome: fakeHome, yes: true });
+      assert.equal(ancestorGuard.ok, false);
+      assert.match(ancestorGuard.error, /重合或是其祖先目录/);
+      assert.ok(fs.existsSync(nestedWs), '护栏拦截后不得删除子项目集目录');
+
+      // 4) bulk uninstall --home 非法参数校验
+      assert.equal(runInstalledBulk(fakeBulkHome, ['uninstall', '--home='], { cwd: sandbox, homeDir: fakeHome }).code, 1);
+      assert.equal(runInstalledBulk(fakeBulkHome, ['uninstall', '--home', '-bad'], { cwd: sandbox, homeDir: fakeHome }).code, 1);
+
+      // 5) bulk uninstall --yes => 仅删指向 fakeBulkHome 的软链与 fakeBulkHome 本体
       const doUninstall = runInstalledBulk(fakeBulkHome, ['uninstall', '--yes'], { cwd: sandbox, homeDir: fakeHome });
       assert.equal(doUninstall.code, 0, doUninstall.stderr);
       assert.equal(fs.existsSync(fakeBulkHome), false, 'BULK_HOME 应已移除');
@@ -430,17 +558,17 @@ describe('全局安装器（install.mjs）、宿主自动软链、全局项目�
         assert.equal(fs.existsSync(path.join(fakeLocalBin, 'bulk')), false, 'PATH bin 受管软链应已移除');
       }
 
-      // 保护边界核验：外部软链、同目录其他技能与用户项目集毫发无损
+      // 保护边界核验：前缀碰撞外部软链（<fakeBulkHome>2）、同目录其他技能与用户项目集毫发无损
       assert.equal(fs.lstatSync(path.join(fakeHome, '.zcode', 'skills', 'repo-bulk')).isSymbolicLink(), true);
       assert.equal(
         fs.realpathSync(path.join(fakeHome, '.zcode', 'skills', 'repo-bulk')),
-        fs.realpathSync(externalSkill),
+        fs.realpathSync(prefixSiblingSkill),
       );
       assert.ok(fs.existsSync(path.join(fakeHome, '.codex', 'skills', 'other-skill', 'SKILL.md')));
       assert.ok(fs.existsSync(path.join(userWs, '.bulk', 'config.yaml')));
       assert.ok(fs.existsSync(path.join(userWs, '.bulk', 'repos', 'note', 'profile.md')));
 
-      // 4) 重装后验证 install.mjs --uninstall --yes 等效可用
+      // 6) 重装后验证 install.mjs --uninstall --yes 等效可用
       assert.equal(runInstaller(['--no-bin-link'], { homeDir: fakeHome, bulkHome: fakeBulkHome }).code, 0);
       assert.ok(fs.existsSync(fakeBulkHome));
       const viaInstaller = runInstaller(['--uninstall', '--yes'], { homeDir: fakeHome, bulkHome: fakeBulkHome });

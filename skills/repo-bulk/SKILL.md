@@ -7,7 +7,7 @@ metadata:
 
 # repo-bulk — 多仓库项目集操作指引
 
-> **默认前提**：本机已全局安装 `bulk` 命令（位于 `~/.bulk/bin/bulk`，Windows 为 `%USERPROFILE%\.bulk\bin\bulk.cmd`），可直接执行；`bulk` 复用本机既有 Git 认证，无需额外登录或凭证文件。仅当执行 `bulk` 报命令不存在或运行时缺失时，才按下方路由表阅读安装文档。
+> **默认前提**：本机已全局安装 `bulk` 命令（位于 `$BULK_HOME/bin/bulk`，默认 `~/.bulk/bin/bulk`，Windows 为 `%USERPROFILE%\.bulk\bin\bulk.cmd`），可直接执行；`bulk` 复用本机既有 Git 认证，无需额外登录或凭证文件。仅当执行 `bulk` 报命令不存在或运行时缺失时，才按下方路由表阅读安装文档。
 
 ## 定位与职责边界
 
@@ -22,16 +22,24 @@ metadata:
 | 文档 | 事实归属 | 读取条件 |
 |---|---|---|
 | [命令与参数参考](references/commands.md) | 全部 `bulk` 子命令语法、选项、退出码与 CI 集成示例 | 需要查具体子命令参数、门控选项或退出码时阅读 |
-| [跨平台安装与卸载](references/install.md) | macOS / Linux / Windows 安装布局、宿主软链探测、PATH 配置与安全卸载 | **仅当**执行 `bulk` 报命令不存在、运行时缺失，或用户明确要求安装/修复软链/卸载时阅读 |
+| [跨平台安装与卸载](references/install.md) | macOS / Linux / Windows 安装布局、`BULK_HOME` 优先级、宿主软链探测、版本对齐、PATH 配置与安全卸载 | **仅当**执行 `bulk` 报命令不存在、运行时缺失、版本不对齐，或用户明确要求安装/修复软链/卸载时阅读 |
 
-## 标准工作流
+## 场景入口路由
 
-按以下 5 步推进，每步达标后再进入下一步：
+先判断当前请求属于哪类场景，仅执行对应路径，避免做多余步骤：
+
+| 场景 | 适用操作 | 执行路径 |
+|---|---|---|
+| **A · 全局生命周期与新建** | `bulk create` / `list` / `unregister` / `uninstall` | 直接在任意目录执行（不要求位于既有项目集，也无需先跑 `nav`）；其中 `unregister` 与 `uninstall --yes` 先预览并向用户确认 |
+| **B · 既有项目集操作** | 查依赖架构、`add` / `group` / `remove` / `pull` / `push` / `refresh` / `validate` | 走下方「既有项目集工作流（第 1～4 步）」 |
+| **C · 跨多仓协同开发/升级（L3）** | 跨越多个子项目的接口变更、上下游联动研发或破坏性升级 | 先走第 1～4 步摸清影响面，再按第 5 步执行总控拆解与提供方先于消费方的合并闸 |
+
+## 既有项目集工作流
 
 ### 第 1 步：定位目标项目集
 - **输入**：当前工作目录或用户提到的项目集名称/路径。
-- **动作**：若已在项目集目录内（含 `.bulk/config.yaml`），直接执行 `bulk ...`；若在目录外，先执行 `bulk list` 查全局注册名，后续所有命令加 `-w <全局名>`（或 `-w <路径>`）。
-- **完成判据**：目标项目集已明确且可正常响应 `bulk nav`；若命令报未找到，转读 [跨平台安装与卸载](references/install.md)。
+- **动作**：若已在项目集目录内（含 `.bulk/config.yaml`），直接执行 `bulk ...`；若在目录外，先执行 `bulk list` 查全局注册名，后续命令加 `-w <全局名>`（或 `-w <路径>`）。
+- **完成判据**：目标项目集已明确且可响应 `bulk nav`；若命令未找到，转读 [跨平台安装与卸载](references/install.md)。
 
 ### 第 2 步：读取架构真相源与全局总索引（Layer 1）
 - **输入**：已定位的项目集。
@@ -44,20 +52,20 @@ metadata:
 - **完成判据**：已明确受影响的上下游实体范围与版本锁定状态。
 
 ### 第 4 步：执行纳管、同步或程序化校验
-- **输入**：具体变更意图（建集、加仓、分组、同步或校验）。
+- **输入**：具体变更意图（加仓、分组、同步或校验）。
 - **动作**：
-  - 建集：`bulk create ./<目录>`（全局唯一名校验，自动登记至 `~/.bulk/workspaces.yaml`，创建仅含元信息与文档的工作区）。
-  - 加仓：`bulk add <本机路径|git-url> [--group <组>]` 默认以 `--light` 登记（仅提取双文件留空壳）；需要完整本地源码时显式传 `--real`（本机仓优先按 `origin` 干净克隆进项目集，无远端从本机路径克隆，不动原目录）。
+  - 加仓：`bulk add <本机路径|git-url> [--group <组>]` 默认以 `--light` 登记（仅提取双文件留空壳）；需要完整本地源码时显式传 `--real`（本机仓优先按 `origin` 干净克隆，无远端从本机路径克隆，不动原目录）。
   - 同步与校验：`bulk pull` / `bulk refresh` / `bulk validate`；跨仓兼容评估用 `bulk validate --upstream-impact <上游>` 与 `bulk validate --check-upgrade <下游> --upstream <上游>`。
+  - **摘要刷新前提**：每当任一子项目修改了 `engineering-context/dependencies/*.md` 或 `CHANGELOG.md` 后，**先运行 `bulk refresh`** 同步脱敏摘要，再运行 `bulk nav` 或 `bulk validate --upstream-impact` 读取最新依赖图。
   - **写操作护栏**：执行 `bulk push --yes`、`bulk remove <id>`、`bulk unregister <名>` 或 `bulk uninstall --yes` 前，先以只读/预检模式（如 `bulk push` 无 `--yes`、`bulk uninstall --dry-run`）向用户展示影响清单并获得明确确认。
 - **完成判据**：目标命令退出码为 0，或已定位全部阻断项。
 
-### 第 5 步：跨仓任务协作与合并闸
+### 第 5 步：跨仓任务协作与合并闸（仅场景 C）
 - **输入**：涉及多个子项目联动的开发/升级任务。
 - **动作**：
-  1. 在项目集根担任总控：拆解上下游边界，向各子项目给出下行任务包（目标与验收、是否开启跨仓合并闸、关联上下游路径与锁定版本、禁改契约）。
-  2. 落到单个子项目编码时，以该子项目目录为根启动独立会话，让该仓按自身流程完成开发、测试与单仓评审，并停留在任务分支 / Draft PR。
-  3. 全部关联子项目就绪且 `bulk validate` / `--check-upgrade` 通过后，按**提供方先于消费方**的拓扑顺序放行合并。
+  1. 在项目集根担任总控：拆解上下游边界，向各子项目输出下行任务包（目标与验收、是否开启跨仓合并闸、关联上下游路径与锁定版本、禁改契约）。
+  2. 落到单个子项目编码时，若当前宿主支持以该子项目目录为根直接启动独立会话，则直接启动；否则输出下行任务包并请用户在该子项目目录新开独立会话，让该仓按自身流程完成开发、测试与单仓评审，并停留在任务分支 / Draft PR。
+  3. 全部关联子项目就绪且 `bulk refresh` 后 `bulk validate` / `--check-upgrade` 通过，按**提供方先于消费方**的拓扑顺序放行合并。
 - **完成判据**：跨仓契约校验通过，所有相关子仓按拓扑序完成合入并执行 `bulk refresh` 刷新摘要。
 
 ## 核心禁区（严守边界）
@@ -68,16 +76,16 @@ metadata:
 
 ## 端到端案例
 
-### 案例 1：新建项目集并纳管本机服务与轻量上游
+### 案例 1：新建项目集并纳管本机服务与轻量上游（场景 A → B）
 - **输入**：用户在 `~/work` 要求新建项目集 `shop-suite`，把本机已有项目 `~/code/order-svc` 完整拉入 `services/core` 组，并把远端 `https://git.example.com/org/pay-sdk.git` 轻量挂入 `libs` 组。
 - **关键动作**：
-  1. `bulk create ./shop-suite` → 创建无脚本副本的项目集并全局注册 `shop-suite`。
+  1. `bulk create ./shop-suite` → 创建仅含元信息与文档的项目集并全局注册 `shop-suite`。
   2. `bulk -w shop-suite add ~/code/order-svc --group services/core --real` → 读取其 `origin` 干净克隆进 `shop-suite/services/core/order-svc`，原 `~/code/order-svc` 零改动。
   3. `bulk -w shop-suite add https://git.example.com/org/pay-sdk.git --group libs` → 默认 `--light`，仅提取 `dependencies/*.md` 与 `CHANGELOG.md`，留空壳不拉源码。
   4. `bulk -w shop-suite nav` → 确认两个实体的组别、版本与扇入/扇出关系。
 - **产出**：`shop-suite` 全局可寻址、双仓元数据与定位卡骨架已就绪。
 
-### 案例 2：上游破坏性改动前的跨仓影响面排查
+### 案例 2：上游破坏性改动前的跨仓影响面排查（场景 B）
 - **输入**：计划对 `shop-suite` 中 `pay-sdk` 的 `charge()` 接口做不兼容变更，需先评估全部下游影响并预演升级。
 - **关键动作**：
   1. `bulk -w shop-suite validate --upstream-impact pay-sdk` → 列出所有依赖 `pay-sdk` 的下游实体、锁定版本、允许范围与接口清单。
@@ -88,10 +96,10 @@ metadata:
 
 | 症状 | 常见原因 | 解法 |
 |---|---|---|
-| `command not found: bulk` | 未安装或 `~/.bulk/bin` 不在 `PATH` | 先尝试 `~/.bulk/bin/bulk`（Windows 用 `%USERPROFILE%\.bulk\bin\bulk.cmd`）；若仍不存在，读 [跨平台安装与卸载](references/install.md) |
+| `command not found: bulk` | 未安装或 `$BULK_HOME/bin` 不在 `PATH` | 先尝试 `${BULK_HOME:-$HOME/.bulk}/bin/bulk`（Windows 用 `%USERPROFILE%\.bulk\bin\bulk.cmd`）；若仍不存在，读 [跨平台安装与卸载](references/install.md) |
 | `未定位到 repo_bulk 工作区` | 当前目录不在项目集内且未传 `-w` | 运行 `bulk list` 查名称，改用 `bulk -w <全局名> <命令>` |
-| `全局项目集 "..." 登记路径已缺失` | 曾手工删除或移动项目集目录 | 运行 `bulk unregister <全局名>` 清理失效登记（如需保留新路径则重建/重新登记） |
-| `全局项目集名称 "..." 已存在` | 与 `~/.bulk/workspaces.yaml` 重名 | 更换目标目录名或加 `--name <唯一名>`，或先 `bulk unregister <旧名>` |
+| `全局项目集 "..." 登记路径已缺失` | 曾手工删除或移动项目集目录 | 运行 `bulk unregister <全局名>` 清理失效登记 |
+| `全局项目集名称 "..." 已存在` | 与 `workspaces.yaml` 重名 | 更换目标目录名或加 `--name <唯一名>`，或先 `bulk unregister <旧名>` |
 | `bulk add` 后本地没有源码只有 `.bulk` 软链 | `add` 默认启用 `--light` | 加 `--real` 拉取实仓，或对已登记实体执行 `bulk pull --entity <ID> --materialize` |
 | `--light 与 --real 参数互斥` | 同时传入了两个模式开关 | 按需仅保留其一 |
 | `group move` 报错阻止移动 | 目标子仓存在未提交改动或活跃 worktree | 在该子仓提交/清理改动并移除多余 worktree 后重试 |

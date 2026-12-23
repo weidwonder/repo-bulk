@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   createWorkspaceProject,
   formatUninstallReport,
@@ -11,6 +8,7 @@ import {
   unregisterGlobalWorkspace,
 } from './lib/global.mjs';
 import { queryNav } from './lib/nav.mjs';
+import { isDirectRun } from './lib/store.mjs';
 import {
   addEntity,
   createGroup,
@@ -44,7 +42,7 @@ const HELP = `bulk — 纯程序化大系统级多仓库元工作区全局 CLI�
   create [./]<项目集目录> [--name <全局名>]                 新建无脚本副本的项目集并全局唯一注册
   list                                                     列出全部已登记的全局项目集与状态
   unregister <全局名>                                      注销全局注册表记录（不删磁盘目录）
-  uninstall [--yes] [--dry-run]                            安全卸载 ~/.bulk/ 及受管软链（绝不删用户项目集）
+  uninstall [--home <目录>] [--yes] [--dry-run]            安全卸载 ~/.bulk/ 及受管软链（绝不删用户项目集）
 
 逻辑仓库组管理：
   group create <组路径>                                    创建逻辑仓库组（支持任意深度嵌套）
@@ -92,6 +90,20 @@ function parseArgs(argv) {
     'strict',
     'dry-run',
   ]);
+  const valueFlags = new Set([
+    'name',
+    'group',
+    'branch',
+    'id',
+    'source',
+    'timeout',
+    'workspace',
+    'base',
+    'upstream',
+    'target',
+    'entity',
+    'home',
+  ]);
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -102,11 +114,27 @@ function parseArgs(argv) {
     if (arg.startsWith('--')) {
       const eq = arg.indexOf('=');
       if (eq !== -1) {
-        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+        const key = arg.slice(2, eq);
+        const val = arg.slice(eq + 1);
+        if (valueFlags.has(key) && (!val.trim() || (key === 'home' && val.startsWith('-')))) {
+          return { error: `参数 --${key} 必须提供有效的非空值` };
+        }
+        flags[key] = val;
       } else {
         const key = arg.slice(2);
         if (boolFlags.has(key)) {
           flags[key] = true;
+        } else if (valueFlags.has(key)) {
+          const next = argv[i + 1];
+          if (
+            next === undefined ||
+            !next.trim() ||
+            next.startsWith('--') ||
+            (key === 'home' && next.startsWith('-'))
+          ) {
+            return { error: `参数 --${key} 缺少有效值` };
+          }
+          flags[key] = argv[++i];
         } else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
           flags[key] = argv[++i];
         } else {
@@ -114,13 +142,17 @@ function parseArgs(argv) {
         }
       }
     } else if (arg === '-w') {
-      if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) {
-        flags.workspace = argv[++i];
-      } else {
-        flags.workspace = '';
+      const next = argv[i + 1];
+      if (!next || !next.trim() || next.startsWith('-')) {
+        return { error: '-w / --workspace 必须指定项目集全局名称或路径' };
       }
+      flags.workspace = argv[++i];
     } else if (arg.startsWith('-w=')) {
-      flags.workspace = arg.slice(3);
+      const val = arg.slice(3);
+      if (!val.trim()) {
+        return { error: '-w / --workspace 必须指定项目集全局名称或路径' };
+      }
+      flags.workspace = val;
     } else if (arg === '-h') {
       flags.help = true;
     } else if (arg === '-y') {
@@ -165,7 +197,12 @@ function printPushPrecheck(precheck) {
 }
 
 export async function runCliMain(argv = process.argv.slice(2)) {
-  const { positional, flags } = parseArgs(argv);
+  const parsed = parseArgs(argv);
+  if (parsed.error) {
+    console.error(`错误：${parsed.error}`);
+    process.exit(1);
+  }
+  const { positional, flags } = parsed;
   const cmd = positional[0];
 
   if (!cmd || flags.help || cmd === 'help') {
@@ -177,7 +214,7 @@ export async function runCliMain(argv = process.argv.slice(2)) {
   if (cmd === 'create') {
     const res = await createWorkspaceProject(positional[1], {
       cwd: process.cwd(),
-      name: typeof flags.name === 'string' ? flags.name : undefined,
+      name: flags.name !== undefined ? String(flags.name) : undefined,
     });
     if (!res.ok) {
       console.error(`错误：${res.error}`);
@@ -216,6 +253,7 @@ export async function runCliMain(argv = process.argv.slice(2)) {
 
   if (cmd === 'uninstall') {
     const res = await uninstallGlobalBulk({
+      home: flags.home,
       dryRun: Boolean(flags['dry-run']),
       yes: Boolean(flags.yes),
       onPlanPrint: (plan) => {
@@ -492,18 +530,8 @@ export async function runCliMain(argv = process.argv.slice(2)) {
   }
 }
 
-// 仅作为主脚本执行时运行 main，支持单测直接导入纯格式化函数及 bin/bulk 包装调用；
-// 用 realpathSync + fileURLToPath 兼容软链调用、含空格/中文目录与 Windows 盘符路径。
-function isDirectRun() {
-  if (!process.argv[1]) return false;
-  try {
-    return fs.realpathSync(path.resolve(process.argv[1])) === fs.realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-  }
-}
-
-if (isDirectRun()) {
+// 仅作为主脚本执行时运行 main，支持单测直接导入纯格式化函数及 bin/bulk 包装调用。
+if (isDirectRun(import.meta.url)) {
   runCliMain().catch((err) => {
     console.error(`执行异常：${err?.stack || err}`);
     process.exit(1);

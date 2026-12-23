@@ -54,7 +54,7 @@ authority_refs:
 **满足:** `FR-003, FR-004, FR-005, FR-006, FR-007`
 
 **Files:**
-- Modify: `cli/lib/sync.mjs`, `cli/bulk.mjs`, `cli/lib/git.mjs`
+- Modify: `cli/lib/sync.mjs`, `cli/bulk.mjs`
 
 ---
 

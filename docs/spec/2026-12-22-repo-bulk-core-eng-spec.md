@@ -2,13 +2,13 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-22'
+last_confirmed: '2026-12-23'
 authority_refs:
   - 'repo_bulk 文档体系与设计优先 docs/ARCHITECTURE.md（固定表头预期项目间依赖表）'
   - 'repo_bulk 集中定位卡 .bulk/repos/<id>/profile.md（≤5,000 字符含标点空白、固定一句话定位字段）'
   - 'repo_bulk 嵌套仓库组、保留名、全局唯一实体 ID 与跨组移动保护规则'
   - 'repo_bulk 极简双文件提取（engineering-context/dependencies/*.md 顶层与 CHANGELOG.md）与双层脱敏状态隔离（.bulk/summary.yaml vs .bulk/.local/state.yaml）'
-  - 'repo_bulk 纯程序化 CLI 命令集：group / add / remove / archive / unarchive / pull / push / refresh / validate / nav / export-deps-draft'
+  - 'repo_bulk 核心引擎子命令：group / remove / archive / unarchive / pull / push / refresh / validate / nav / export-deps-draft（全局安装与 add 默认轻量修订见 2026-12-22-repo-bulk-global-cli-eng-spec.md）'
   - 'repo_bulk/AGENTS.md 集群多 Agent 三档组织（L1/L2/L3）、轻量上下行交接与跨仓合并闸原则'
 ---
 
@@ -56,9 +56,9 @@ authority_refs:
 - **本仓库做什么**：
   1. 复刻 `dw-system` 文档目录体系与 `engineering-context/`（`docs/REQUIREMENTS.md`、`docs/ARCHITECTURE.md` 含固定表头预期项目间依赖表、`docs/TODO.md`、`docs/index.md`、`docs/index-archive.md`、`CHANGELOG.md`、`engineering-context/` 卡片与登记表），更新 `.gitignore` 允许全部元仓库受控项并排除 `.worktrees/`、`.tmp/`、`.bulk/.local/`。
   2. 更新 `AGENTS.md`：注入 `dw-workflow` 标记块（`collaboration="solo" merge-gate="direct" worktree-dir="./.worktrees/"`）与顶部提示块，完整陈述 L1/L2/L3 多 Agent 分级协作原则、轻量上下行交接格式、禁止横向 Launch 与跨仓合并闸。
-  3. 彻底重构 `.bulk/scripts/`（零第三方依赖 Node.js ≥20 ESM），实现 11 个子命令：`group`、`add`、`remove`、`archive`、`unarchive`、`pull`、`push`、`refresh`、`validate`、`nav`、`export-deps-draft`。
-  4. 删除被取代的旧命令（`scan`、`hydrate`、`checkout`、`sync`、`locate`、`impact`、`doctor`）、`.bulk/repos/<id>/synced/` 与 `.bulk/relations/`，更新 `.bulk/hooks/post-merge` 指向 `refresh --quiet`。
-  5. 提供 `.bulk/ci-templates/` 三平台（GitHub Actions / GitLab CI / Codeup Flow）定时刷新与可选子仓门控模板。
+  3. 彻底重构核心引擎至 `cli/`（零第三方依赖 Node.js ≥20 ESM，经 `install.mjs` 全局安装为 `bulk`），实现核心子命令：`group`、`add`、`remove`、`archive`、`unarchive`、`pull`、`push`、`refresh`、`validate`、`nav`、`export-deps-draft`（`create`/`list`/`unregister`/`uninstall` 与 `add` 默认 `--light`/`--real` 修订见 `./2026-12-22-repo-bulk-global-cli-eng-spec.md`）。
+  4. 删除被取代的旧命令（`scan`、`hydrate`、`checkout`、`sync`、`locate`、`impact`、`doctor`）、`.bulk/repos/<id>/synced/` 与 `.bulk/relations/`，更新 `.bulk/hooks/post-merge` 指向全局 `bulk refresh --quiet`。
+  5. 提供 `ci-templates/` 三平台（GitHub Actions / GitLab CI / Codeup Flow）定时刷新与可选子仓门控模板。
   6. 编写全覆盖 `node:test` 单测与跨仓 E2E 测试套件（全部临时夹具严格落于 worktree `.tmp/` 下并在测试后清理）。
 - **不做什么**：
   1. 不内嵌任何 AI/LLM API 调用、不做自然语言语义核对。
@@ -83,7 +83,7 @@ authority_refs:
 | FR-003 | 子项目定位卡 MUST 集中保存于 `.bulk/repos/<id>/profile.md`（不写入子项目仓内），MUST 含固定 `- 一句话定位：` 字段且全文字符数 ≤5,000（含标点空白） |
 | FR-004 | `group` 命令 MUST 支持任意深度嵌套逻辑组（`create` / `list` / `move`），强制顶层保留名校验（所有 `.` 开头项及 `docs`/`engineering-context`/`AGENTS.md`/`README.md`/`GEMINI.md`/`CHANGELOG.md`）、禁止 `..`/绝对路径/源码目录内嵌组/同级重名 |
 | FR-005 | `group move` 遇到目标实体存在未提交改动或活跃开发 worktree 时 MUST 阻止移动；移动成功 MUST 保持实体 ID、定位卡与依赖不变，并自动同步子仓 `.bulk` 软链相对深度 |
-| FR-006 | `add` MUST 校验并拒绝含明文账号/Token 的仓库地址、按 `(normalized_url, branch)` 消除 SSH/HTTPS 差异实现幂等去重、强制实体 ID 全局唯一并将分支 `/` 转为 `-`、支持同仓多分支分身与 `--light` 轻量模式、重 `add` 命中本地已有目录时远端一致接管否则拒绝 |
+| FR-006 | `add` MUST 校验并拒绝含明文账号/Token 的仓库地址、按 `(normalized_url, branch)` 消除 SSH/HTTPS 差异实现幂等去重、强制实体 ID 全局唯一并将分支 `/` 转为 `-`、支持同仓多分支分身与 `--light`/`--real` 模式（默认 `--light` 与本机路径规则见 `2026-12-22-repo-bulk-global-cli-eng-spec.md` FR-005/006）、重 `add` 命中本地已有目录时远端一致接管否则拒绝 |
 | FR-007 | `add` 与 `refresh` MUST 仅从子项目目标分支定向提取 2 类文件：`engineering-context/dependencies/*.md`（仅顶层，忽略子目录事实卡）与仓库根 `CHANGELOG.md`，不扫描开发期临时分支与 worktree |
 | FR-008 | `add` 发现未登记的作用域内依赖（未写分支默认上游主分支）时 MUST 执行白名单校验（白名单为空 fail-closed 拒绝级联并提示）；通过后自动级联引入至工作区根目录，遇循环依赖立即终止标红、遇无权限建空壳停该支递归、遇不存在分支告警中止、遇已归档保持归档并告警 |
 | FR-009 | `remove` MUST 删除 `.bulk/` 登记与集中定位卡、默认保留本地源码目录并在仍被活跃实体依赖时告警；`archive` / `unarchive` MUST 支持归档下线与重新激活 |
@@ -98,7 +98,7 @@ authority_refs:
 | FR-018 | `validate --check-upgrade` MUST 执行下游五步自主侦测：读下游声明与调用点 → 优先读上游本地 `CHANGELOG.md`、无本地源码回退 `.bulk/summary.yaml` 版本化公开摘要、无 `repo_bulk` 优雅降级提示 → 校验 `(旧锁定, 目标]`（支持目标填 `未发布` 预演）与允许范围（超范围无不兼容告警、含不兼容阻断；范围内含不兼容告警不阻断 CI；降级或从未发布首锁提醒）→ 接口名交集输出调用点与迁移步骤（交集为空但区间有不兼容项时兜底提示人工核对） |
 | FR-019 | `validate --upstream-impact` MUST 反查输出指定上游的全部作用域内下游、锁定版本、允许版本范围与依赖接口 |
 | FR-020 | `nav` MUST 提供分层查询：无实体参数输出极简总索引（按嵌套组展示 ID、一句话定位、当前版本、扇入/扇出、异常/漂移标记）；带实体名/组/关键词输出 1～2 跳明细与完整定位卡；所有导航与校验输出 MUST 显式标明上次刷新时间与来源（`local`/`ci`） |
-| FR-021 | `.bulk/ci-templates/` MUST 提供 `repo_bulk` 定时刷新任务及 GitHub Actions / GitLab CI / Codeup Flow 可选触发与单仓门控模板 |
+| FR-021 | `ci-templates/` MUST 提供项目集定时刷新任务及 GitHub Actions / GitLab CI / Codeup Flow 可选触发与单仓门控模板 |
 | FR-022 | 彻底移除试验版废弃命令（`scan`/`hydrate`/`checkout`/`sync`/`locate`/`impact`/`doctor`）、`.bulk/repos/<id>/synced/` 与 `.bulk/relations/`，全部旧测试替换为覆盖 PRD 全场景的新测试套件 |
 
 ## 2. 数据模型 / 数据结构
@@ -185,7 +185,7 @@ updated_at: '2026-12-22'
 | `group create <path>` | 嵌套组相对路径 | 校验合法性并建目录 | 0 / 1 |
 | `group list` | — | 树形打印组与旗下实体 | 0 |
 | `group move <id> <group>` | 实体 ID 与目标组（`/` 或 `""` 表根层） | 脏/worktree 校验 → 移动目录 → 刷新 `.bulk` 软链与元数据 | 0 / 1 |
-| `add <url>` | `[--group <p>] [--branch <b>] [--id <id>] [--light] [--transitional] [--no-cascade]` | 凭据检查 → 去重 → 接管/建空壳 → 双文件提取 → 定位卡 → 白名单级联 → 刷新摘要 | 0 / 1 |
+| `add <path\|url>` | `[--group <p>] [--branch <b>] [--id <id>] [--light \| --real] [--transitional] [--no-cascade]`（默认 `--light`，详见 `2026-12-22-repo-bulk-global-cli-eng-spec.md`） | 凭据检查 → 去重 → 接管/建空壳/实仓克隆 → 双文件提取 → 定位卡 → 白名单级联 → 刷新摘要 | 0 / 1 |
 | `remove <id>` | 实体 ID | 删登记与定位卡、留源码、依赖告警 | 0 / 1 |
 | `archive <id>` / `unarchive <id>` | 实体 ID | 切换 `archived` 状态并刷新 | 0 / 1 |
 | `pull` | `[--group <p>] [--entity <id>] [--materialize] [--timeout <s>] [--source <local\|ci>]` | 元仓落后只读提示 → 按权限局部克隆/快进 → 分类汇总 → 刷新 | 0 / 1 |
@@ -197,22 +197,22 @@ updated_at: '2026-12-22'
 
 ## 4. 核心逻辑 / 流程
 
-代码模块拆分（遵循 KISS / DRY / LoD，每模块单一职责）：
-- `.bulk/scripts/bulk.mjs`：CLI 参数解析与子命令分发入口。
-- `.bulk/scripts/lib/yaml.mjs`：零依赖 YAML、frontmatter、Markdown 表格解析与序列化。
-- `.bulk/scripts/lib/git.mjs`：非交互 Git 执行、URL 标准化与明文凭据检测、worktree 检测、分支领先/落后检测、单文件远端提取（`git archive` 或浅克隆到 worktree `.tmp/` 并在 `finally` 清理）。
-- `.bulk/scripts/lib/semver.mjs`：零依赖严格 SemVer 解析、比较、范围匹配（`^`、`~`、`>=`/`<=`/`>`/`<`/`=`、复合空格/逗号、`||`、默认范围推导 `1.x+` 同主/`0.x` 同次）、`0.x` 与 `1.x+` 升位判定。
-- `.bulk/scripts/lib/parsers.mjs`：
+代码模块拆分（遵循 KISS / DRY / LoD，每模块单一职责，源码已迁至仓库根 `cli/`）：
+- `cli/bulk.mjs`：CLI 参数解析与子命令分发入口。
+- `cli/lib/yaml.mjs`：零依赖 YAML、frontmatter、Markdown 表格解析与序列化。
+- `cli/lib/git.mjs`：非交互 Git 执行、URL 标准化与明文凭据检测、worktree 检测、分支领先/落后检测、单文件远端提取（浅克隆到 worktree `.tmp/` 并在 `finally` 清理）。
+- `cli/lib/semver.mjs`：零依赖严格 SemVer 解析、比较、范围匹配（`^`、`~`、`>=`/`<=`/`>`/`<`/`=`、复合空格/逗号、`||`、默认范围推导 `1.x+` 同主/`0.x` 同次）、`0.x` 与 `1.x+` 升位判定。
+- `cli/lib/parsers.mjs`：
   - 子项目 `engineering-context/dependencies/*.md` 顶层声明解析（仅读顶层 `*.md`，排除 `README.md` 与所有子目录）；
   - 子项目 `CHANGELOG.md` 解析（`## 未发布` 与历史版本节、五类小节、`### 不兼容` 条目抽取接口名与旧/新/迁移检查）；
   - 构建清单版本解析（`package.json`、`go.mod`、`pyproject.toml`、`pom.xml`）；
   - `docs/ARCHITECTURE.md` 固定表头「预期项目间依赖表」解析；
   - 子项目 `AGENTS.md` `merge-gate` 属性解析。
-- `.bulk/scripts/lib/store.mjs`：配置/登记表/摘要/本机状态读写、保留名与路径安全校验、组目录与 `.bulk` 相对软链（Windows junction 兼容）与 `.git/info/exclude` 维护、定位卡骨架生成。
-- `.bulk/scripts/lib/extract.mjs`：双文件定向提取（本地优先、远端回退、无权限不覆写共享摘要）、扇入/扇出与脱敏摘要计算、`STATUS.md` 生成。
-- `.bulk/scripts/lib/sync.mjs`：`group`、`add`（含白名单 fail-closed 级联、循环检测、接管）、`remove`、`archive`/`unarchive`、`pull`、`push`、`refresh` 实现。
-- `.bulk/scripts/lib/validate.mjs`：全量校验器、架构漂移比对、合入前/发版门控、下游五步升级侦测、上游 Spec 反查、`export-deps-draft`。
-- `.bulk/scripts/lib/nav.mjs`：分层总索引与 1～2 跳查询（含 BFS 2-hop 上下游、特性关键词匹配）。
+- `cli/lib/store.mjs`：配置/登记表/摘要/本机状态读写、保留名与路径安全校验、组目录与 `.bulk` 相对软链（Windows junction 兼容）与 `.git/info/exclude` 维护、定位卡骨架生成。
+- `cli/lib/extract.mjs`：双文件定向提取（本地优先、远端回退、无权限不覆写共享摘要）、扇入/扇出与脱敏摘要计算、`STATUS.md` 生成。
+- `cli/lib/sync.mjs`：`group`、`add`（含本机路径/默认 `--light`/`--real`、白名单 fail-closed 级联、循环检测、接管）、`remove`、`archive`/`unarchive`、`pull`、`push`、`refresh` 实现。
+- `cli/lib/validate.mjs`：全量校验器、架构漂移比对、合入前/发版门控、下游五步升级侦测、上游 Spec 反查、`export-deps-draft`。
+- `cli/lib/nav.mjs`：分层总索引与 1～2 跳查询（含 BFS 2-hop 上下游、特性关键词匹配）。
 
 ## 5. 错误处理 / 降级 / 失败模型
 
@@ -285,7 +285,7 @@ Invariant 4: 非交互 git 执行永不卡死、绝不绕过权限
 | AC-007 | 仅提取顶层 `engineering-context/dependencies/*.md`（忽略子目录）与 `CHANGELOG.md`；共享 `.bulk/summary.yaml` 零源码零调用点；本机 `no_access` 仅写 `.bulk/.local/state.yaml` 不覆写共享摘要 | FR-007, FR-010 |
 | AC-008 | `pull` / `push` / `refresh` 覆盖按权限局部拉取、轻量不拉源码、元仓落后页头提醒、各类跳过保护、`push` 含校验状态预检、校验失败默认跳过与非交互安全退出 | FR-011, FR-012, FR-013 |
 | AC-009 | `validate` 覆盖 `.gitignore` 误忽略、本地构建清单（4 种）漂移、架构漂移告警/严格阻断、`export-deps-draft`、合入前（含 `merge-gate="pr"` 发版件）、发版门（含 `0.x`）、下游五步升级（含 `未发布` 预演、`.bulk/` 回退、无 `repo_bulk` 降级、范围内不阻断 CI、交集空兜底）与上游 Spec 影响面 | FR-014, FR-015, FR-016, FR-017, FR-018, FR-019 |
-| AC-010 | `nav` 分层总索引与 1～2 跳明细均带刷新时间与来源；`.bulk/ci-templates/` 三平台模板齐全 | FR-020, FR-021 |
+| AC-010 | `nav` 分层总索引与 1～2 跳明细均带刷新时间与来源；`ci-templates/` 三平台模板齐全 | FR-020, FR-021 |
 | AC-011 | §8.2 替换清单 100% 核销，追踪态零 JSON 文件，全量 `node --test` 与跨仓 E2E 测试全绿 | FR-022 |
 | AC-012 | 代码评审门（A/B/C/D 四轴）P0/P1 清零，文档真相源与卡片更新完毕 | — |
 

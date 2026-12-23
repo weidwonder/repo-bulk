@@ -218,3 +218,11 @@ bulk uninstall --yes
 - **`bulk add` 后目录里只有 `.bulk` 软链没有源码**：`add` 默认启用 `--light` 轻量模式；需要本地源码请加 `--real`，或执行 `bulk pull --entity <ID> --materialize`。
 - **提示「白名单拦截」未自动引入上游依赖**：`.bulk/config.yaml` 中 `cascade_allowlist` 为空时默认 fail-closed 拒绝自动级联，请按需填写允许的组织/域名前缀，或手动执行 `bulk add`。
 - **某已注册项目集目录被手工删除后 `-w <名>` 报错**：运行 `bulk unregister <全局名>` 清理失效登记即可。
+
+---
+
+## 8. 更多文档
+
+- [文档索引（现行口径）](./docs/index.md)
+- [大系统架构设计与模块分层（ARCHITECTURE）](./docs/ARCHITECTURE.md)
+- [产品需求真相源（REQUIREMENTS）](./docs/REQUIREMENTS.md)

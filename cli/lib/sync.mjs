@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
 import {
   extractAndUpdateSummary,
   extractEntityTwoFiles,
@@ -24,6 +23,7 @@ import {
 import { resolveUserHome } from './global.mjs';
 import { parseAgentsMergeGate, parseDependencyFile } from './parsers.mjs';
 import {
+  askYesNo,
   ensureGitExcludeBulk,
   ensureStubAndBulkLink,
   entityAbsDir,
@@ -290,6 +290,12 @@ async function resolveAddInput(rawInput, cwd, { timeoutMs }) {
     const absPath = path.resolve(cwd || process.cwd(), expanded);
     if (fs.existsSync(absPath)) {
       const st = fs.statSync(absPath);
+      if (!st.isDirectory()) {
+        return {
+          ok: false,
+          error: `本地路径不是目录或有效 Git 仓库：${absPath}`,
+        };
+      }
       if (st.isDirectory()) {
         if (fs.existsSync(path.join(absPath, '.git'))) {
           const info = await getLocalRepoInfo(absPath, { timeoutMs });
@@ -1048,17 +1054,6 @@ function isProtectedBranchLocally(workspaceRoot, entity, config) {
     }
   }
   return { protected: false, reason: null };
-}
-
-function askYesNo(promptText) {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    rl.question(promptText, (ans) => {
-      rl.close();
-      const s = String(ans || '').trim().toLowerCase();
-      resolve(s === 'y' || s === 'yes');
-    });
-  });
 }
 
 export async function pushWorkspace(workspaceRoot, opts = {}) {

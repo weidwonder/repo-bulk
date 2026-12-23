@@ -2,7 +2,7 @@
 lifecycle: active
 superseded_by: ''
 archived: ''
-last_confirmed: '2026-12-22'
+last_confirmed: '2026-12-23'
 authority_refs:
   - 'bulk 全局安装形态（~/.bulk/{app,bin,skills,workspaces.yaml,install-manifest.yaml}）与 Codex / Antigravity / ZCode 自动软链发现边界'
   - '全局项目集创建（bulk create）、全局唯一名称注册表与 -w/--workspace <名|路径> 跨目录定位契约'
@@ -138,8 +138,8 @@ flowchart TD
 
 | 子 spec | 覆盖 | 状态 |
 |---|---|---|
-| `dw-system/docs/spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md` | `dw-system` 全局 `bulk` 触发口径与单仓降级更新 | 待过稿 |
-| `repo_bulk/docs/spec/2026-12-22-repo-bulk-global-cli-eng-spec.md` | `repo_bulk` 全局安装/卸载、`create`/注册表、`add --light/--real`/本机路径、`skills/repo-bulk/` 技能与 `README.md` | 待过稿 |
+| `dw-system/docs/spec/2026-12-22-dw-system-bulk-global-cli-eng-spec.md` | `dw-system` 全局 `bulk` 触发口径与单仓降级更新 | 已过稿并实现 |
+| `repo_bulk/docs/spec/2026-12-22-repo-bulk-global-cli-eng-spec.md` | `repo_bulk` 全局安装/卸载、`create`/注册表、`add --light/--real`/本机路径、`skills/repo-bulk/` 技能与 `README.md` | 已过稿并实现 |
 
 ## 13. 定稿核查小表（A/B 两道核查）
 
